@@ -1,0 +1,4 @@
+#!/bin/sh
+mkdir -p /var/log/carthing-ma
+printf 's262144\nn2\n' > /var/log/carthing-ma/config
+exec svlogd -tt /var/log/carthing-ma

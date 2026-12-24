@@ -1,0 +1,37 @@
+#!/bin/sh
+exec 2>&1
+sv check weston > /dev/null || exit 1
+# carthing-ma serves the UI on localhost:80. "sv check" passes as soon as the
+# process starts, so also wait until it answers HTTP: loading the page before
+# that leaves Chromium stuck on an error page.
+sv check carthing-ma > /dev/null || exit 1
+i=0
+until wget -q -O /dev/null http://127.0.0.1:80/ 2> /dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 30 ]; then
+    echo "CHROMIUM: carthing-ma UI not answering after ${i}s, restarting" > /dev/kmsg
+    exit 1
+  fi
+  sleep 1
+done
+# crash loop breaking
+STARTS=/run/chromium.starts
+NOW=$(awk '{print int($1)}' /proc/uptime)
+RECENT=$(awk -v n="$NOW" '$1 >= n-300' "$STARTS" 2>/dev/null)
+if [ "$(printf '%s\n' "$RECENT" | grep -c .)" -ge 5 ]; then
+  echo "CHROMIUM: $(printf '%s\n' "$RECENT" | grep -c .) starts in 5min, resetting corrupt profile" > /dev/kmsg
+  rm -rf /var/cache/chrome_storage
+  RECENT=""
+fi
+{ [ -n "$RECENT" ] && printf '%s\n' "$RECENT"; echo "$NOW"; } > "$STARTS"
+export XDG_RUNTIME_DIR="/run/wayland/"
+export XDG_CACHE_HOME="/var/cache"
+export BREAKPAD_DUMP_LOCATION="/var/cache/chrome_storage/Crash Reports"
+rm -rf /var/cache/chrome_storage/Default/Cache \
+  "/var/cache/chrome_storage/Default/Code Cache" \
+  /var/cache/chrome_storage/Default/GPUCache 2>/dev/null
+rm -f /var/cache/chrome_storage/Singleton* 2>/dev/null
+ls -1t "$BREAKPAD_DUMP_LOCATION"/*.dmp 2>/dev/null | tail -n +4 | while read -r f; do
+  rm -f "$f"
+done
+exec /usr/bin/chromium-browser/chrome --no-sandbox --in-process-gpu --remote-debugging-port=2222 --user-data-dir=/var/cache/chrome_storage --disk-cache-size=52428800 --kiosk --disable-pinch --allow-file-access-from-files --ignore-certificate-errors --enable-experimental-web-platform-features --default-background-color=ff121212 --app=http://localhost:80

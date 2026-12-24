@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- Boot splash source. Render at 800x480 and pack with tools/make-logo.py. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; width: 800px; height: 480px; background: #121212; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; gap: 40px;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #fff; }
+  .bars { display: flex; align-items: flex-end; gap: 12px; height: 132px; }
+  .bars span { width: 26px; border-radius: 13px; background: #18bcf2; }
+  .bars span:nth-child(1) { height: 64px; }
+  .bars span:nth-child(2) { height: 132px; }
+  .bars span:nth-child(3) { height: 96px; }
+  .bars span:nth-child(4) { height: 44px; }
+  .word { display: flex; flex-direction: column; }
+  .name { font-size: 150px; font-weight: 700; letter-spacing: -4px; line-height: 0.9; }
+  .tag { font-size: 25px; color: #9a9a9a; letter-spacing: 5px; margin-top: 14px; margin-left: 6px; }
+</style>
+</head>
+<body>
+  <div class="bars"><span></span><span></span><span></span><span></span></div>
+  <div class="word">
+    <div class="name">mat</div>
+    <div class="tag">MUSIC ASSISTANT THING</div>
+  </div>
+</body>
+</html>

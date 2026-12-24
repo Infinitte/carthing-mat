@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>carthing-ma</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #121212; color: #fff;
+    font-family: sans-serif; overflow: hidden; user-select: none; }
+  body { display: flex; flex-direction: column; justify-content: center;
+    align-items: center; text-align: center; }
+  #title { font-size: 48px; font-weight: bold; max-width: 90%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #artist { font-size: 32px; color: #aaa; margin-top: 8px; max-width: 90%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #controls { margin-top: 40px; display: flex; gap: 48px; }
+  button { width: 120px; height: 120px; border-radius: 60px; border: 0;
+    background: #2a2a2a; display: flex; align-items: center; justify-content: center; }
+  button:active { background: #444; }
+  /* Inline SVG icons: the image ships no emoji or symbol fonts. */
+  svg { width: 56px; height: 56px; fill: #fff; }
+  .hidden { display: none; }
+  #volume { margin-top: 32px; font-size: 24px; color: #888; }
+  #status { position: absolute; top: 16px; font-size: 22px; color: #e0a030; }
+</style>
+</head>
+<body>
+<div id="status">Waiting for Home Assistant…</div>
+<div id="title">—</div>
+<div id="artist"></div>
+<div id="controls">
+  <button data-op="3" aria-label="Previous">
+    <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+  </button>
+  <button data-op="1" aria-label="Play or pause">
+    <svg id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+    <svg id="icon-pause" class="hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
+  </button>
+  <button data-op="2" aria-label="Next">
+    <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zM16 6v12h2V6z"/></svg>
+  </button>
+</div>
+<div id="volume"></div>
+<script>
+  var OP = { playPause: 1, next: 2, previous: 3, volUp: 4, volDown: 5 };
+
+  function send(op) {
+    fetch('/cmd?op=' + op, { method: 'POST' });
+  }
+
+  document.querySelectorAll('button[data-op]').forEach(function (b) {
+    b.addEventListener('click', function () { send(+b.dataset.op); });
+  });
+
+  // The knob arrives as a horizontal wheel (negative deltaX = clockwise).
+  // Debounce: steps closer than 55 ms, or direction changes
+  // within 140 ms, are encoder noise.
+  var lastAt = 0, lastDir = 1;
+  window.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var dir = e.deltaX < 0 ? 1 : e.deltaX > 0 ? -1 : 0;
+    if (!dir) return;
+    var now = Date.now(), since = now - lastAt;
+    if ((dir !== lastDir && since < 140) || since < 55) return;
+    lastAt = now; lastDir = dir;
+    send(dir > 0 ? OP.volUp : OP.volDown);
+  }, { passive: false, capture: true });
+
+  // Pressing the knob arrives as Enter.
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); send(OP.playPause); }
+  });
+
+  var events = new EventSource('/events');
+  events.onmessage = function (msg) {
+    var view = JSON.parse(msg.data), p = view.player, playing = p.s === 'playing';
+    document.getElementById('status').style.display = view.linked ? 'none' : 'block';
+    document.getElementById('title').textContent = p.t || '—';
+    document.getElementById('artist').textContent = p.a || '';
+    document.getElementById('icon-play').classList.toggle('hidden', playing);
+    document.getElementById('icon-pause').classList.toggle('hidden', !playing);
+    document.getElementById('volume').textContent =
+      view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
+  };
+</script>
+</body>
+</html>
