@@ -39,7 +39,7 @@ func newTestHub(t *testing.T, key []byte) (*Hub, *fakeRadio, string) {
 
 func TestWebServesUI(t *testing.T) {
 	hub, _, _ := newTestHub(t, nil)
-	srv := httptest.NewServer(NewWebHandler(hub))
+	srv := httptest.NewServer(NewWebHandler(hub, fakeSystem{}))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/")
 	if err != nil {
@@ -53,9 +53,9 @@ func TestWebServesUI(t *testing.T) {
 
 func TestCommandWithoutSession(t *testing.T) {
 	hub, radio, _ := newTestHub(t, make([]byte, 32))
-	srv := httptest.NewServer(NewWebHandler(hub))
+	srv := httptest.NewServer(NewWebHandler(hub, fakeSystem{}))
 	defer srv.Close()
-	resp, err := http.Post(srv.URL+"/cmd?op=1", "", nil)
+	resp, err := http.Post(srv.URL+"/cmd", "application/json", strings.NewReader(`{"op":"play_pause"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +63,12 @@ func TestCommandWithoutSession(t *testing.T) {
 	if resp.StatusCode != http.StatusServiceUnavailable || len(radio.sent) != 0 {
 		t.Fatalf("POST /cmd without session = %d, sent %v", resp.StatusCode, radio.sent)
 	}
-	resp, _ = http.Post(srv.URL+"/cmd?op=9", "", nil)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("POST /cmd op=9 = %d", resp.StatusCode)
+	for _, bad := range []string{`{"op":"format_disk"}`, `{"op":"volume_set","v":150}`, `{"op":"preset_play","n":5}`, `not json`} {
+		resp, _ = http.Post(srv.URL+"/cmd", "application/json", strings.NewReader(bad))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("POST /cmd %s = %d", bad, resp.StatusCode)
+		}
 	}
 }
 
@@ -94,7 +96,7 @@ func events(t *testing.T, url string) func() string {
 
 func TestEventsAfterAuth(t *testing.T) {
 	hub, radio, _ := newTestHub(t, make([]byte, 32))
-	srv := httptest.NewServer(NewWebHandler(hub))
+	srv := httptest.NewServer(NewWebHandler(hub, fakeSystem{}))
 	defer srv.Close()
 	next := events(t, srv.URL)
 	if l := next(); !strings.Contains(l, `"mode":"paired"`) || !strings.Contains(l, `"linked":false`) {
@@ -104,7 +106,7 @@ func TestEventsAfterAuth(t *testing.T) {
 	if l := next(); !strings.Contains(l, `"linked":true`) {
 		t.Fatalf("event after AUTH = %s", l)
 	}
-	if !hub.Send(OpNext, 0) || len(radio.sent) != 2 || !strings.HasPrefix(radio.sent[1], CmdUUID) {
+	if !hub.Send([]byte(`{"op":"next"}`)) || len(radio.sent) < 2 || !strings.HasPrefix(radio.sent[1], CmdUUID) {
 		t.Fatalf("notifications = %v", radio.sent)
 	}
 }
@@ -137,7 +139,7 @@ func pairReplies(radio *fakeRadio) []string {
 func TestHubPairingFlow(t *testing.T) {
 	hub, radio, path := newTestHub(t, nil)
 	hub.pairer = fixedPairer()
-	srv := httptest.NewServer(NewWebHandler(hub))
+	srv := httptest.NewServer(NewWebHandler(hub, fakeSystem{}))
 	defer srv.Close()
 	next := events(t, srv.URL)
 	if l := next(); !strings.Contains(l, `"mode":"unpaired"`) {
@@ -208,5 +210,58 @@ func TestHubBadConfirmEndsAttempt(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("a key was stored after a failed confirmation")
+	}
+}
+
+type fakeSystem struct{}
+
+func (fakeSystem) Reboot() error   { return nil }
+func (fakeSystem) PowerOff() error { return nil }
+
+func TestCommandValidation(t *testing.T) {
+	five, big := 5, 200
+	cases := []struct {
+		cmd Command
+		ok  bool
+	}{
+		{Command{Op: "next"}, true},
+		{Command{Op: "next", N: &five}, true}, // extra fields are dropped
+		{Command{Op: "preset_save", N: &five}, false},
+		{Command{Op: "volume_set", V: &big}, false},
+		{Command{Op: "list"}, false},
+		{Command{Op: "reboot"}, false},
+	}
+	for _, c := range cases {
+		err := c.cmd.Validate()
+		if (err == nil) != c.ok {
+			t.Errorf("%+v: err = %v", c.cmd, err)
+		}
+	}
+	cmd := Command{Op: "next", N: &five}
+	_ = cmd.Validate()
+	if cmd.N != nil {
+		t.Error("extra field kept")
+	}
+}
+
+func TestArtServedFromState(t *testing.T) {
+	hub, _, _ := newTestHub(t, make([]byte, 32))
+	srv := httptest.NewServer(NewWebHandler(hub, fakeSystem{}))
+	defer srv.Close()
+	hub.mu.Lock()
+	hub.artID, hub.art = 7, []byte("jpeg")
+	hub.mu.Unlock()
+	resp, err := http.Get(srv.URL + "/art?id=7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("GET /art?id=7 = %d", resp.StatusCode)
+	}
+	resp, _ = http.Get(srv.URL + "/art?id=6")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /art?id=6 = %d", resp.StatusCode)
 	}
 }

@@ -34,6 +34,15 @@ To unpair, hold the knob for 5 seconds on the player screen and choose
 **Forget**, then remove the device in Home Assistant. A factory reset also
 unpairs it.
 
+## Controls
+
+- **Knob**: volume. Press it for play/pause. In lists and menus, turn to move and press to choose.
+- **Touch**: previous, play/pause, next, and the playlists button (needs a Music Assistant player).
+- **Back**: closes the current screen.
+- **Presets 1-4**: press to play the saved playlist. Hold for 2 seconds to save the highlighted playlist (in the playlist browser) or the last playlist started from the Car Thing.
+- **Top-right button**: press for the clock, hold for the restart and power-off menu.
+- **Hold the knob for 5 seconds** on the player to forget the pairing.
+
 ## Security note
 
 SSH is enabled over the USB connection as `root` / `thing`. Change

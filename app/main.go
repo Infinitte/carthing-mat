@@ -38,5 +38,5 @@ func main() {
 	// Writes that arrive before this are answered with no reply; HA retries.
 	hub.SetRadio(p)
 	log.Printf("advertising %q on %s; UI at http://%s", *name, *adapter, *listen)
-	log.Fatal(http.ListenAndServe(*listen, NewWebHandler(hub)))
+	log.Fatal(http.ListenAndServe(*listen, NewWebHandler(hub, runitSystem{})))
 }

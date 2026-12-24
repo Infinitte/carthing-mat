@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,12 +16,29 @@ import (
 // when the user closes the dialog in Home Assistant.
 const pairingTimeout = 2 * time.Minute
 
-// PlayerState is what HA sends in STATE.
+// PlayerState is what HA sends as KindState.
 type PlayerState struct {
-	State  string  `json:"s"`
-	Title  string  `json:"t"`
-	Artist string  `json:"a"`
-	Volume float64 `json:"v"`
+	State   string    `json:"s"`
+	Title   string    `json:"t"`
+	Artist  string    `json:"a"`
+	Album   string    `json:"al,omitempty"`
+	Volume  float64   `json:"v"`
+	ArtID   uint32    `json:"art,omitempty"` // 0 = no art
+	Presets []*string `json:"p,omitempty"`   // names of presets 1-4, null if empty
+	Now     int64     `json:"now,omitempty"` // HA's clock, Unix seconds
+	TZ      int       `json:"tz,omitempty"`  // HA's UTC offset, seconds
+	Library bool      `json:"lib,omitempty"` // playlists can be browsed
+}
+
+// MediaList is a page of playlists, sent by HA as KindList.
+type MediaList struct {
+	Kind   string `json:"kind"`
+	Offset int    `json:"offset"`
+	More   bool   `json:"more"`
+	Items  []struct {
+		ID   int    `json:"id"`
+		Name string `json:"n"`
+	} `json:"items"`
 }
 
 // Screen modes.
@@ -37,6 +55,9 @@ type View struct {
 	Accepted bool        `json:"accepted,omitempty"`
 	Linked   bool        `json:"linked"`
 	Player   PlayerState `json:"player"`
+	List     *MediaList  `json:"list,omitempty"`
+	ListSeq  int         `json:"listSeq,omitempty"` // bumps on every list from HA
+	Clock    bool        `json:"clock,omitempty"`   // the system clock was set from HA
 }
 
 // Radio is what the hub needs from the BLE side.
@@ -60,6 +81,8 @@ type Hub struct {
 	radio   Radio
 	subs    map[chan View]struct{}
 	expiry  *time.Timer
+	art     []byte // JPEG for view.Player.ArtID
+	artID   uint32
 }
 
 // NewHub loads the stored key, if any. A missing key means unpaired.
@@ -178,6 +201,8 @@ func (h *Hub) Forget() error {
 	h.session = nil
 	h.view.Linked = false
 	h.view.Player = PlayerState{}
+	h.view.List = nil
+	h.art, h.artID = nil, 0
 	h.resetPairingLocked()
 	return nil
 }
@@ -274,44 +299,86 @@ func (h *Hub) OnAuth(nonceH []byte) {
 	h.publishLocked()
 }
 
+// OnState handles a chunk written by HA to STATE.
 func (h *Hub) OnState(chunk []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.session == nil {
 		return
 	}
-	data, err := h.session.StateChunk(chunk)
+	body, err := h.session.Open(chunk)
 	if err != nil {
-		log.Printf("STATE dropped: %v", err)
+		log.Printf("message from HA dropped: %v", err)
 		return
 	}
-	if data == nil {
+	if body == nil {
 		return
 	}
-	var st PlayerState
-	if err := json.Unmarshal(data, &st); err != nil {
-		log.Printf("STATE unreadable: %v", err)
+	kind, content := body[0], body[1:]
+	switch kind {
+	case KindState:
+		var st PlayerState
+		if err := json.Unmarshal(content, &st); err != nil {
+			log.Printf("state unreadable: %v", err)
+			return
+		}
+		h.view.Player = st
+		if st.Now > 0 {
+			// The Car Thing has no RTC and no internet: HA's clock is the reference.
+			if err := setClock(time.Unix(st.Now, 0)); err != nil {
+				log.Printf("could not set the clock: %v", err)
+			} else {
+				h.view.Clock = true
+			}
+		}
+	case KindList:
+		var list MediaList
+		if err := json.Unmarshal(content, &list); err != nil {
+			log.Printf("list unreadable: %v", err)
+			return
+		}
+		h.view.List = &list
+		h.view.ListSeq++
+	case KindArt:
+		if len(content) < 4 {
+			return
+		}
+		h.artID = binary.BigEndian.Uint32(content)
+		h.art = append([]byte(nil), content[4:]...)
+	default:
+		log.Printf("unknown message kind 0x%02x", kind)
 		return
 	}
-	h.view.Player = st
 	h.publishLocked()
 }
 
-// Send sends a command to HA. It returns false if there is no session yet.
-func (h *Hub) Send(op, arg byte) bool {
+// Art returns the album art JPEG if it is the one with this id.
+func (h *Hub) Art(id uint32) []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if id == 0 || id != h.artID {
+		return nil
+	}
+	return h.art
+}
+
+// Send sends a JSON command to HA. It returns false if there is no session yet.
+func (h *Hub) Send(cmd []byte) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.session == nil || h.radio == nil {
 		return false
 	}
-	packet, err := h.session.Command(op, arg)
+	msg, err := h.session.Seal(cmd)
 	if err != nil {
-		log.Printf("command %d not sent: %v", op, err)
+		log.Printf("command not sent: %v", err)
 		return false
 	}
-	if err := h.radio.Notify(CmdUUID, packet); err != nil {
-		log.Printf("command %d not sent: %v", op, err)
-		return false
+	for _, chunk := range Frame(msg, maxChunk) {
+		if err := h.radio.Notify(CmdUUID, chunk); err != nil {
+			log.Printf("command not sent: %v", err)
+			return false
+		}
 	}
 	return true
 }

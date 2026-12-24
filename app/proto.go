@@ -1,14 +1,18 @@
 package main
 
-// carthing-ma protocol v2, Car Thing side. It must match byte for byte the
-// custom_components/carthing_ma Home Assistant integration in the carthing-ma repo:
+// carthing-ma session protocol v4, Car Thing side. It must match byte for byte
+// custom_components/carthing_ma/bridge.py in the carthing-ma repo.
 //
 //	AUTH  HA writes nonce_h(16). We reply nonce_p(8) || tag(8), with
 //	      Ks  = HMAC-SHA256(K, "carthing-ma/v2/session" || nonce_h || nonce_p)
 //	      tag = HMAC-SHA256(Ks, "P")[:8]
-//	CMD   seq(4 BE) || op(1) || arg(1) || HMAC(Ks, "C"||seq||op||arg)[:8]
-//	STATE seq(4) || json || HMAC(Ks, "S"||seq||json)[:16], split into chunks
-//	      with a one-byte header: 0x01 more chunks follow, 0x00 last chunk.
+//	Then both sides exchange framed messages (see Frame): HA writes them to
+//	STATE, the Car Thing notifies them on CMD. Each message is
+//	      seq(4 BE) || body || HMAC(Ks, dir || seq || body)[:16]
+//	with dir "S" for HA -> Car Thing and "C" for Car Thing -> HA. seq starts
+//	at 1 per session in each direction and must always increase.
+//	HA -> Car Thing body: kind(1) || content, see the Kind constants.
+//	Car Thing -> HA body: a JSON command such as {"op":"next"}.
 
 import (
 	"crypto/hmac"
@@ -26,13 +30,13 @@ const (
 	CmdUUID     = "4d410001-6d61-4000-8000-000000000001"
 	StateUUID   = "4d410002-6d61-4000-8000-000000000001"
 	AuthUUID    = "4d410003-6d61-4000-8000-000000000001"
+)
 
-	OpPlayPause  = 1
-	OpNext       = 2
-	OpPrevious   = 3
-	OpVolumeUp   = 4
-	OpVolumeDown = 5
-	OpVolumeSet  = 6
+// Kinds of messages from HA.
+const (
+	KindState = 0x01 // JSON PlayerState
+	KindList  = 0x02 // JSON MediaList
+	KindArt   = 0x03 // art_id(4 BE) || JPEG
 )
 
 var sessionLabel = []byte("carthing-ma/v2/session")
@@ -68,7 +72,7 @@ type Session struct {
 	session []byte
 	txSeq   uint32
 	rxSeq   uint32
-	buf     []byte
+	rx      Reassembler
 	rand    io.Reader
 }
 
@@ -88,42 +92,37 @@ func (s *Session) Auth(nonceH []byte) ([]byte, error) {
 		return nil, err
 	}
 	s.session = mac(s.key, sessionLabel, nonceH, nonceP)
-	s.txSeq, s.rxSeq, s.buf = 0, 0, nil
+	s.txSeq, s.rxSeq, s.rx = 0, 0, Reassembler{}
 	return append(nonceP, mac(s.session, []byte("P"))[:8]...), nil
 }
 
-// Command builds the CMD notification for a command.
-func (s *Session) Command(op, arg byte) ([]byte, error) {
+// Seal builds the message for a body sent to HA. Frame it before notifying.
+func (s *Session) Seal(body []byte) ([]byte, error) {
 	if s.session == nil {
 		return nil, errNoSession
 	}
 	s.txSeq++
-	body := make([]byte, 6)
-	binary.BigEndian.PutUint32(body, s.txSeq)
-	body[4], body[5] = op, arg
-	return append(body, mac(s.session, []byte("C"), body)[:8]...), nil
+	seq := make([]byte, 4)
+	binary.BigEndian.PutUint32(seq, s.txSeq)
+	msg := append(seq, body...)
+	return append(msg, mac(s.session, []byte("C"), seq, body)[:16]...), nil
 }
 
-// StateChunk handles one chunk written to STATE. On the last chunk it returns
-// the verified JSON; before that it returns nil and no error.
-func (s *Session) StateChunk(chunk []byte) ([]byte, error) {
-	if len(chunk) == 0 {
+// Open processes one chunk written to STATE. On the last chunk of a message
+// it returns the verified body; before that it returns nil and no error.
+func (s *Session) Open(chunk []byte) ([]byte, error) {
+	msg := s.rx.Add(chunk)
+	if msg == nil {
 		return nil, nil
 	}
-	s.buf = append(s.buf, chunk[1:]...)
-	if chunk[0] != 0x00 {
-		return nil, nil
-	}
-	msg := s.buf
-	s.buf = nil
 	if s.session == nil {
 		return nil, errNoSession
 	}
-	if len(msg) < 20 {
+	if len(msg) < 4+1+16 {
 		return nil, errBadSize
 	}
-	seqRaw, data, tag := msg[:4], msg[4:len(msg)-16], msg[len(msg)-16:]
-	if !hmac.Equal(mac(s.session, []byte("S"), seqRaw, data)[:16], tag) {
+	seqRaw, body, tag := msg[:4], msg[4:len(msg)-16], msg[len(msg)-16:]
+	if !hmac.Equal(mac(s.session, []byte("S"), seqRaw, body)[:16], tag) {
 		return nil, errBadMAC
 	}
 	seq := binary.BigEndian.Uint32(seqRaw)
@@ -131,5 +130,5 @@ func (s *Session) StateChunk(chunk []byte) ([]byte, error) {
 		return nil, errReplay
 	}
 	s.rxSeq = seq
-	return data, nil
+	return body, nil
 }

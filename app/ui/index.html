@@ -2,34 +2,72 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>carthing-ma</title>
+<title>mat</title>
+<!-- Runs on the stock Chromium 69: no flex gap, no inset, no ?. or ??. -->
 <style>
   html, body { margin: 0; height: 100%; background: #121212; color: #fff;
     font-family: sans-serif; overflow: hidden; user-select: none; }
-  .screen { position: absolute; inset: 0; display: flex; flex-direction: column;
-    justify-content: center; align-items: center; text-align: center; }
+  .screen { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex;
+    flex-direction: column; justify-content: center; align-items: center; text-align: center; }
   .hidden { display: none !important; }
   h1 { font-size: 40px; margin: 0 0 16px; }
   p { font-size: 26px; color: #aaa; margin: 6px 40px; }
+  .muted { color: #888; }
+  .actions { margin-top: 28px; display: flex; }
+  .actions button { font-size: 28px; padding: 18px 40px; border-radius: 40px; border: 0;
+    background: #2a2a2a; color: #fff; margin: 0 16px; }
+  .actions button.primary, .menu .sel { background: #18bcf2; color: #00131a; font-weight: bold; }
+  button:active { filter: brightness(1.4); }
+  svg { width: 56px; height: 56px; fill: #fff; }
+
+  /* Pairing */
   #code { font-size: 120px; font-weight: bold; letter-spacing: 12px; margin: 8px 0 16px;
     font-family: monospace; }
-  .actions { margin-top: 28px; display: flex; gap: 32px; }
-  .actions button { font-size: 28px; padding: 18px 40px; border-radius: 40px; border: 0;
-    background: #2a2a2a; color: #fff; }
-  .actions button.primary { background: #18bcf2; color: #00131a; font-weight: bold; }
-  #title { font-size: 48px; font-weight: bold; max-width: 90%;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #artist { font-size: 32px; color: #aaa; margin-top: 8px; max-width: 90%;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #controls { margin-top: 40px; display: flex; gap: 48px; }
-  #controls button { width: 120px; height: 120px; border-radius: 60px; border: 0;
+
+  /* Player */
+  #screen-player { flex-direction: row; justify-content: flex-start; }
+  #presets { position: absolute; top: 0; left: 0; right: 0; height: 36px; display: flex; }
+  #presets div { flex: 1; font-size: 18px; color: #777; line-height: 36px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; padding: 0 10px; }
+  #presets div.set { color: #bbb; }
+  #art { width: 300px; height: 300px; margin: 36px 32px 0 40px; border-radius: 12px;
+    background: #2a2a2a center / cover no-repeat; flex: none; }
+  #meta { flex: 1; min-width: 0; text-align: left; margin-top: 36px; margin-right: 32px; }
+  #title { font-size: 40px; font-weight: bold; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  #artist, #album { font-size: 26px; color: #aaa; margin-top: 8px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  #album { font-size: 22px; color: #777; }
+  #controls { margin-top: 32px; display: flex; align-items: center; }
+  #controls button { width: 96px; height: 96px; border-radius: 48px; border: 0; margin-right: 20px;
     background: #2a2a2a; display: flex; align-items: center; justify-content: center; }
-  button:active { filter: brightness(1.4); }
-  /* Inline SVG icons: the image ships no emoji or symbol fonts. */
-  svg { width: 56px; height: 56px; fill: #fff; }
-  #volume { margin-top: 32px; font-size: 24px; color: #888; }
-  #status { position: absolute; top: 16px; width: 100%; text-align: center;
-    font-size: 22px; color: #e0a030; }
+  #volume { margin-top: 20px; font-size: 22px; color: #888; }
+  #status { position: absolute; bottom: 14px; left: 0; right: 0; font-size: 22px; color: #e0a030; }
+  #btn-library { position: absolute; right: 24px; bottom: 20px; width: 72px; height: 72px;
+    border-radius: 36px; border: 0; background: #2a2a2a; display: flex; align-items: center;
+    justify-content: center; }
+  #btn-library svg { width: 40px; height: 40px; }
+
+  /* Library and menus */
+  #screen-library { justify-content: flex-start; }
+  #library-title { font-size: 30px; font-weight: bold; margin: 22px 0 10px; }
+  #library { width: 100%; flex: 1; overflow: hidden; }
+  .row { font-size: 30px; padding: 16px 40px; text-align: left; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #1f1f1f; }
+  .row.sel { background: #18bcf2; color: #00131a; font-weight: bold; }
+  .menu { width: 420px; }
+  .menu div { font-size: 32px; padding: 18px; margin: 10px 0; border-radius: 40px; background: #2a2a2a; }
+
+  /* Clock */
+  #clock-time { font-size: 180px; font-weight: bold; letter-spacing: 4px; }
+  #clock-date { font-size: 34px; color: #aaa; }
+  #clock-song { font-size: 24px; color: #666; margin-top: 24px; max-width: 90%; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+
+  #toast { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: #2a2a2a; color: #fff; font-size: 24px; padding: 12px 28px; border-radius: 30px;
+    opacity: 0; transition: opacity 0.2s; pointer-events: none; white-space: nowrap; }
+  #toast.on { opacity: 1; }
 </style>
 </head>
 <body>
@@ -43,7 +81,7 @@
 <div id="screen-confirm" class="screen hidden">
   <h1>Pairing code</h1>
   <div id="code"></div>
-  <p id="confirm-help">Check that Home Assistant shows the same code, then press the knob.</p>
+  <p id="confirm-help"></p>
   <div class="actions" id="confirm-actions">
     <button id="btn-cancel">Cancel</button>
     <button id="btn-accept" class="primary">Confirm</button>
@@ -61,37 +99,82 @@
 </div>
 
 <div id="screen-player" class="screen hidden">
-  <div id="status">Waiting for Home Assistant…</div>
-  <div id="title">—</div>
-  <div id="artist"></div>
-  <div id="controls">
-    <button data-op="3" aria-label="Previous">
-      <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
-    </button>
-    <button data-op="1" aria-label="Play or pause">
-      <svg id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-      <svg id="icon-pause" class="hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
-    </button>
-    <button data-op="2" aria-label="Next">
-      <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zM16 6v12h2V6z"/></svg>
-    </button>
+  <div id="presets"></div>
+  <div id="art"></div>
+  <div id="meta">
+    <div id="title">—</div>
+    <div id="artist"></div>
+    <div id="album"></div>
+    <div id="controls">
+      <button data-op="previous" aria-label="Previous">
+        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+      </button>
+      <button data-op="play_pause" aria-label="Play or pause">
+        <svg id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="icon-pause" class="hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
+      </button>
+      <button data-op="next" aria-label="Next">
+        <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zM16 6v12h2V6z"/></svg>
+      </button>
+    </div>
+    <div id="volume"></div>
   </div>
-  <div id="volume"></div>
+  <button id="btn-library" aria-label="Playlists">
+    <svg viewBox="0 0 24 24"><path d="M3 6h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm14-8v8.2A3 3 0 1 0 19 17V8h3V6z"/></svg>
+  </button>
+  <div id="status">Waiting for Home Assistant…</div>
 </div>
 
+<div id="screen-library" class="screen hidden">
+  <div id="library-title">Playlists</div>
+  <div id="library"></div>
+</div>
+
+<div id="screen-clock" class="screen hidden">
+  <div id="clock-time"></div>
+  <div id="clock-date"></div>
+  <div id="clock-song"></div>
+</div>
+
+<div id="screen-power" class="screen hidden">
+  <div class="menu" id="power-menu">
+    <div data-action="reboot">Restart</div>
+    <div data-action="poweroff">Power off</div>
+    <div data-action="cancel">Cancel</div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
 <script>
-  var OP = { playPause: 1, next: 2, previous: 3, volUp: 4, volDown: 5 };
-  var LONG_PRESS_MS = 5000;
-  var view = { mode: 'unpaired' };
-  var forgetOpen = false;
+  var PRESET_HOLD_MS = 2000, POWER_HOLD_MS = 1500, FORGET_HOLD_MS = 5000;
+  var view = { mode: 'unpaired', player: {} };
+  // Overlay on top of the paired player: null, 'library', 'clock', 'power', 'forget'.
+  var overlay = null;
+  var lib = { items: [], sel: 0, more: false, loading: false };
+  var power = { sel: 0 };
+  var listSeq = 0;
 
   function $(id) { return document.getElementById(id); }
   function post(path) { return fetch(path, { method: 'POST' }); }
-  function send(op) { post('/cmd?op=' + op); }
+  function cmd(c) {
+    return fetch('/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(c) });
+  }
+  var toastTimer = null;
+  function toast(text) {
+    $('toast').textContent = text;
+    $('toast').classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { $('toast').classList.remove('on'); }, 2200);
+  }
+  function player() { return view.player || {}; }
+
+  // --- Rendering ---------------------------------------------------------
 
   function render() {
-    var screen = forgetOpen ? 'forget' : view.mode === 'paired' ? 'player' : view.mode;
-    ['unpaired', 'confirm', 'forget', 'player'].forEach(function (s) {
+    var screen = view.mode === 'paired' ? (overlay || 'player') : view.mode;
+    ['unpaired', 'confirm', 'forget', 'player', 'library', 'clock', 'power'].forEach(function (s) {
       $('screen-' + s).classList.toggle('hidden', s !== screen);
     });
     if (view.mode === 'confirm') {
@@ -101,74 +184,235 @@
         ? 'Confirmed here. Finish in Home Assistant.'
         : 'Check that Home Assistant shows the same code, then press the knob.';
     }
-    if (view.mode === 'paired') {
-      var p = view.player || {}, playing = p.s === 'playing';
-      $('status').style.display = view.linked ? 'none' : 'block';
-      $('title').textContent = p.t || '—';
-      $('artist').textContent = p.a || '';
-      $('icon-play').classList.toggle('hidden', playing);
-      $('icon-pause').classList.toggle('hidden', !playing);
-      $('volume').textContent = view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
+    if (screen === 'player') renderPlayer();
+    if (screen === 'library') renderLibrary();
+    if (screen === 'clock') renderClock();
+    if (screen === 'power') renderPower();
+  }
+
+  var shownArt = -1;
+  function renderPlayer() {
+    var p = player(), playing = p.s === 'playing';
+    $('status').style.display = view.linked ? 'none' : 'block';
+    $('title').textContent = p.t || '—';
+    $('artist').textContent = p.a || '';
+    $('album').textContent = p.al || '';
+    $('icon-play').classList.toggle('hidden', playing);
+    $('icon-pause').classList.toggle('hidden', !playing);
+    $('volume').textContent = view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
+    $('btn-library').classList.toggle('hidden', !p.lib);
+    var art = p.art || 0;
+    if (art !== shownArt) {
+      shownArt = art;
+      $('art').style.backgroundImage = art ? 'url(/art?id=' + art + ')' : 'none';
     }
+    var presets = p.p || [null, null, null, null], html = '';
+    for (var i = 0; i < 4; i++) {
+      var name = presets[i];
+      html += '<div class="' + (name ? 'set' : '') + '"></div>';
+    }
+    $('presets').innerHTML = html;
+    var cells = $('presets').children;
+    for (var j = 0; j < 4; j++) cells[j].textContent = (j + 1) + ' ' + (presets[j] || '');
+  }
+
+  function renderLibrary() {
+    var box = $('library'), rows = 6;
+    if (!lib.items.length) {
+      box.innerHTML = '<div class="row muted">' + (lib.loading ? 'Loading…' : 'No playlists') + '</div>';
+      return;
+    }
+    var start = Math.max(0, Math.min(lib.sel - 2, lib.items.length - rows));
+    box.innerHTML = '';
+    lib.items.slice(start, start + rows).forEach(function (item, k) {
+      var row = document.createElement('div');
+      row.className = 'row' + (start + k === lib.sel ? ' sel' : '');
+      row.textContent = item.n;
+      row.addEventListener('click', function () { lib.sel = start + k; playSelected(); });
+      box.appendChild(row);
+    });
+  }
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December'];
+  function renderClock() {
+    if (!view.clock) {
+      $('clock-time').textContent = '--:--';
+      $('clock-date').textContent = 'Waiting for Home Assistant';
+      return;
+    }
+    // The daemon sets the system clock from HA. UTC getters on a date shifted
+    // by HA's offset give HA's local time whatever the Car Thing's time zone.
+    var d = new Date(Date.now() + (player().tz || 0) * 1000);
+    $('clock-time').textContent = pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
+    $('clock-date').textContent = DAYS[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()];
+    var p = player();
+    $('clock-song').textContent = p.s === 'playing' && p.t ? p.t + (p.a ? ' · ' + p.a : '') : '';
+  }
+  setInterval(function () { if (overlay === 'clock') renderClock(); }, 1000);
+
+  function renderPower() {
+    var items = $('power-menu').children;
+    for (var i = 0; i < items.length; i++) items[i].classList.toggle('sel', i === power.sel);
+  }
+
+  // --- Actions -----------------------------------------------------------
+
+  function open(name) { overlay = name; render(); }
+  function back() {
+    if (view.mode !== 'paired') return;
+    overlay = null;
+    render();
+  }
+
+  function openLibrary() {
+    if (!view.linked || !player().lib) { toast('Playlists need Music Assistant'); return; }
+    lib = { items: [], sel: 0, more: false, loading: true };
+    open('library');
+    cmd({ op: 'list', offset: 0 });
+  }
+  function moveLibrary(dir) {
+    if (!lib.items.length) return;
+    lib.sel = Math.max(0, Math.min(lib.items.length - 1, lib.sel + dir));
+    if (lib.more && !lib.loading && lib.sel >= lib.items.length - 3) {
+      lib.loading = true;
+      cmd({ op: 'list', offset: lib.items.length });
+    }
+    renderLibrary();
+  }
+  function selectedItem() { return lib.items[lib.sel]; }
+  function playSelected() {
+    var item = selectedItem();
+    if (!item) return;
+    cmd({ op: 'play', id: item.id });
+    toast('Playing ' + item.n);
+    back();
+  }
+
+  function presetPlay(n) {
+    var name = (player().p || [])[n - 1];
+    if (!name) { toast('Preset ' + n + ' is empty: hold it to save'); return; }
+    cmd({ op: 'preset_play', n: n });
+    toast('Playing ' + name);
+  }
+  function presetSave(n) {
+    var c = { op: 'preset_save', n: n };
+    var item = overlay === 'library' ? selectedItem() : null;
+    if (item) c.id = item.id;
+    cmd(c);
+    toast(item ? 'Saved ' + item.n + ' to preset ' + n : 'Saving the last playlist to preset ' + n);
+  }
+
+  function powerAction(action) {
+    if (action === 'reboot') { toast('Restarting…'); post('/system/reboot'); }
+    else if (action === 'poweroff') { toast('Powering off…'); post('/system/poweroff'); }
+    else back();
   }
 
   function accept() { post('/pair/accept'); }
-  function forget() { forgetOpen = false; post('/pair/forget'); render(); }
+  function forget() { overlay = null; post('/pair/forget'); render(); }
 
-  document.querySelectorAll('button[data-op]').forEach(function (b) {
-    b.addEventListener('click', function () { send(+b.dataset.op); });
+  // --- Touch ---------------------------------------------------------------
+
+  document.querySelectorAll('#controls button').forEach(function (b) {
+    b.addEventListener('click', function () { cmd({ op: b.dataset.op }); });
   });
+  $('btn-library').addEventListener('click', openLibrary);
   $('btn-accept').addEventListener('click', accept);
   $('btn-cancel').addEventListener('click', function () { post('/pair/cancel'); });
   $('btn-forget').addEventListener('click', forget);
-  $('btn-keep').addEventListener('click', function () { forgetOpen = false; render(); });
+  $('btn-keep').addEventListener('click', back);
+  $('screen-clock').addEventListener('click', back);
+  Array.prototype.forEach.call($('power-menu').children, function (el) {
+    el.addEventListener('click', function () { powerAction(el.dataset.action); });
+  });
+
+  // --- Knob ----------------------------------------------------------------
 
   // The knob arrives as a horizontal wheel (negative deltaX = clockwise).
-  // Debounce: steps closer than 55 ms, or direction changes within 140 ms,
-  // are encoder noise.
+  // Steps closer than 55 ms, or direction changes within 140 ms, are encoder noise.
   var lastAt = 0, lastDir = 1;
   window.addEventListener('wheel', function (e) {
     e.preventDefault();
-    if (view.mode !== 'paired' || forgetOpen) return;
     var dir = e.deltaX < 0 ? 1 : e.deltaX > 0 ? -1 : 0;
-    if (!dir) return;
+    if (!dir || view.mode !== 'paired') return;
     var now = Date.now(), since = now - lastAt;
     if ((dir !== lastDir && since < 140) || since < 55) return;
     lastAt = now; lastDir = dir;
-    send(dir > 0 ? OP.volUp : OP.volDown);
+    if (overlay === 'library') moveLibrary(dir);
+    else if (overlay === 'power') { power.sel = (power.sel + dir + 3) % 3; renderPower(); }
+    else if (!overlay) cmd({ op: dir > 0 ? 'volume_up' : 'volume_down' });
   }, { passive: false, capture: true });
 
-  // Pressing the knob arrives as Enter. A short press acts on the current
-  // screen; holding it for 5 s while paired offers to forget the pairing.
-  var pressed = false, longFired = false, longTimer = null;
+  function knobPress() {
+    if (view.mode === 'confirm' && !view.accepted) { accept(); return; }
+    if (view.mode !== 'paired') return;
+    if (overlay === 'forget') forget();
+    else if (overlay === 'library') playSelected();
+    else if (overlay === 'power') powerAction($('power-menu').children[power.sel].dataset.action);
+    else if (overlay === 'clock') back();
+    else cmd({ op: 'play_pause' });
+  }
+
+  // --- Hardware buttons ------------------------------------------------------
+
+  // Every button: a short press on release, or a long-press action once held.
+  // Knob press = Enter, back = Escape, presets 1-4 = Digit1-4, top-right = KeyM.
+  var held = {};
+  function holdFor(code) {
+    if (code === 'Enter') return view.mode === 'paired' && !overlay ? FORGET_HOLD_MS : 0;
+    if (code === 'KeyM') return view.mode === 'paired' ? POWER_HOLD_MS : 0;
+    if (/^Digit[1-4]$/.test(code)) return view.mode === 'paired' && view.linked ? PRESET_HOLD_MS : 0;
+    return 0;
+  }
+  function longPress(code) {
+    if (code === 'Enter') open('forget');
+    else if (code === 'KeyM') { power.sel = 0; open('power'); }
+    else presetSave(+code.charAt(5));
+  }
+  function shortPress(code) {
+    if (code === 'Enter') knobPress();
+    else if (code === 'Escape') back();
+    else if (code === 'KeyM') { if (view.mode === 'paired') open(overlay === 'clock' ? null : 'clock'); }
+    else if (/^Digit[1-4]$/.test(code) && view.mode === 'paired' && view.linked) presetPlay(+code.charAt(5));
+  }
+  function codeOf(e) { return e.key === 'Enter' ? 'Enter' : e.key === 'Escape' ? 'Escape' : e.code; }
   window.addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter') return;
+    var code = codeOf(e);
+    if (!/^(Enter|Escape|KeyM|Digit[1-4])$/.test(code)) return;
     e.preventDefault();
-    if (e.repeat || pressed) return;
-    pressed = true; longFired = false;
-    if (view.mode === 'paired' && !forgetOpen) {
-      longTimer = setTimeout(function () {
-        longTimer = null; longFired = true; forgetOpen = true; render();
-      }, LONG_PRESS_MS);
-    }
+    if (e.repeat || held[code]) return;
+    var h = { fired: false, timer: null };
+    held[code] = h;
+    var ms = holdFor(code);
+    if (ms) h.timer = setTimeout(function () { h.fired = true; longPress(code); }, ms);
   });
   window.addEventListener('keyup', function (e) {
-    if (e.key !== 'Enter' || !pressed) return;
+    var code = codeOf(e), h = held[code];
+    if (!h) return;
     e.preventDefault();
-    pressed = false;
-    if (longTimer) { clearTimeout(longTimer); longTimer = null; }
-    if (!longFired) shortPress(); // a long press already opened the dialog
+    delete held[code];
+    clearTimeout(h.timer);
+    if (!h.fired) shortPress(code);
   });
-  function shortPress() {
-    if (forgetOpen) { forget(); return; }
-    if (view.mode === 'confirm' && !view.accepted) { accept(); return; }
-    if (view.mode === 'paired') send(OP.playPause);
-  }
+
+  // --- State from the daemon ---------------------------------------------------
 
   var events = new EventSource('/events');
   events.onmessage = function (msg) {
     view = JSON.parse(msg.data);
-    if (view.mode !== 'paired') forgetOpen = false;
+    if (!view.player) view.player = {};
+    if (view.mode !== 'paired') overlay = null;
+    if (view.list && view.listSeq !== listSeq) {
+      listSeq = view.listSeq;
+      var l = view.list;
+      if (l.offset === 0) lib.items = l.items.slice();
+      else if (l.offset === lib.items.length) lib.items = lib.items.concat(l.items);
+      lib.more = l.more;
+      lib.loading = false;
+    }
     render();
   };
   render();

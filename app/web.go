@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"strconv"
@@ -12,8 +13,54 @@ import (
 //go:embed ui
 var uiFiles embed.FS
 
-// NewWebHandler serves the UI, the state stream (SSE) and the commands.
-func NewWebHandler(hub *Hub) http.Handler {
+// Command is a request from the UI, forwarded to HA as JSON once validated.
+type Command struct {
+	Op     string `json:"op"`
+	V      *int   `json:"v,omitempty"`      // volume_set: 0-100
+	Offset *int   `json:"offset,omitempty"` // list: page start
+	ID     *int   `json:"id,omitempty"`     // play, preset_save: item id from the last list
+	N      *int   `json:"n,omitempty"`      // preset_play, preset_save: 1-4
+}
+
+var simpleOps = map[string]bool{
+	"play_pause": true, "next": true, "previous": true,
+	"volume_up": true, "volume_down": true,
+}
+
+func inRange(v *int, lo, hi int) bool { return v != nil && *v >= lo && *v <= hi }
+
+// Validate checks the command and drops fields that do not belong to its op.
+func (c *Command) Validate() error {
+	ok := false
+	switch {
+	case simpleOps[c.Op]:
+		c.V, c.Offset, c.ID, c.N = nil, nil, nil, nil
+		ok = true
+	case c.Op == "volume_set":
+		ok = inRange(c.V, 0, 100)
+		c.Offset, c.ID, c.N = nil, nil, nil
+	case c.Op == "list":
+		ok = inRange(c.Offset, 0, 100000)
+		c.V, c.ID, c.N = nil, nil, nil
+	case c.Op == "play":
+		ok = inRange(c.ID, 0, 100000)
+		c.V, c.Offset, c.N = nil, nil, nil
+	case c.Op == "preset_play":
+		ok = inRange(c.N, 1, 4)
+		c.V, c.Offset, c.ID = nil, nil, nil
+	case c.Op == "preset_save":
+		// Without an id, HA saves the last playlist started from the Car Thing.
+		ok = inRange(c.N, 1, 4) && (c.ID == nil || inRange(c.ID, 0, 100000))
+		c.V, c.Offset = nil, nil
+	}
+	if !ok {
+		return fmt.Errorf("invalid command %q", c.Op)
+	}
+	return nil
+}
+
+// NewWebHandler serves the UI, the state stream (SSE), album art and commands.
+func NewWebHandler(hub *Hub, sys System) http.Handler {
 	mux := http.NewServeMux()
 	ui, _ := fs.Sub(uiFiles, "ui")
 	mux.Handle("/", http.FileServer(http.FS(ui)))
@@ -40,29 +87,41 @@ func NewWebHandler(hub *Hub) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("/art", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseUint(r.URL.Query().Get("id"), 10, 32)
+		img := hub.Art(uint32(id))
+		if img == nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(img)
+	})
+
 	mux.HandleFunc("/cmd", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "use POST", http.StatusMethodNotAllowed)
 			return
 		}
-		op, err := strconv.Atoi(r.URL.Query().Get("op"))
-		if err != nil || op < OpPlayPause || op > OpVolumeSet {
-			http.Error(w, "invalid op", http.StatusBadRequest)
+		var cmd Command
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&cmd); err != nil {
+			http.Error(w, "invalid JSON", http.StatusBadRequest)
 			return
 		}
-		arg, _ := strconv.Atoi(r.URL.Query().Get("arg"))
-		if arg < 0 || arg > 100 {
-			http.Error(w, "invalid arg", http.StatusBadRequest)
+		if err := cmd.Validate(); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if !hub.Send(byte(op), byte(arg)) {
+		data, _ := json.Marshal(cmd)
+		if !hub.Send(data) {
 			http.Error(w, "no session with Home Assistant", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	// Pairing actions from the Car Thing's own screen and knob.
+	// Actions on the Car Thing itself.
 	post := func(path string, action func() error) {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
@@ -79,5 +138,7 @@ func NewWebHandler(hub *Hub) http.Handler {
 	post("/pair/accept", hub.Accept)
 	post("/pair/cancel", func() error { hub.CancelPairing(); return nil })
 	post("/pair/forget", hub.Forget)
+	post("/system/reboot", sys.Reboot)
+	post("/system/poweroff", sys.PowerOff)
 	return mux
 }
