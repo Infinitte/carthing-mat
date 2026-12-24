@@ -19,7 +19,7 @@ RUN curl -L https://github.com/pengutronix/genimage/archive/refs/tags/v18.tar.gz
 COPY resources/ /work/resources/
 COPY scripts/ /work/scripts/
 COPY docker-entrypoint.sh build.sh /work/
-COPY carthing-ma-armv7 carthing_ma.key /work/
+COPY carthing-ma-armv7 /work/
 
 WORKDIR /work
 

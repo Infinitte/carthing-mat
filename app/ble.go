@@ -29,9 +29,13 @@ type Char struct {
 	flags   []string
 	props   *prop.Properties
 	onWrite func([]byte)
+	onRead  func() []byte // overrides the stored value when set
 }
 
 func (c *Char) ReadValue(_ map[string]dbus.Variant) ([]byte, *dbus.Error) {
+	if c.onRead != nil {
+		return c.onRead(), nil
+	}
 	v, err := c.props.Get(ifaceChar, "Value")
 	if err != nil {
 		return nil, err
@@ -80,6 +84,15 @@ type Peripheral struct {
 	Cmd     *Char
 	State   *Char
 	Auth    *Char
+	Pair    *Char
+}
+
+// Handlers are the hub callbacks the peripheral calls.
+type Handlers struct {
+	OnState    func([]byte)
+	OnAuth     func([]byte)
+	OnPair     func([]byte)
+	PairStatus func() []byte
 }
 
 func toVariants(m map[string]*prop.Prop) map[string]dbus.Variant {
@@ -91,7 +104,7 @@ func toVariants(m map[string]*prop.Prop) map[string]dbus.Variant {
 }
 
 // StartPeripheral registers the GATT service and the advertisement on the given adapter.
-func StartPeripheral(adapterName, localName string, onState, onAuth func([]byte)) (*Peripheral, error) {
+func StartPeripheral(adapterName, localName string, h Handlers) (*Peripheral, error) {
 	conn, err := dbus.SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("system bus: %w", err)
@@ -105,8 +118,10 @@ func StartPeripheral(adapterName, localName string, onState, onAuth func([]byte)
 	}
 
 	p.Cmd = &Char{path: svcPath + "/char0", uuid: CmdUUID, flags: []string{"read", "notify"}}
-	p.State = &Char{path: svcPath + "/char1", uuid: StateUUID, flags: []string{"write"}, onWrite: onState}
-	p.Auth = &Char{path: svcPath + "/char2", uuid: AuthUUID, flags: []string{"write", "notify"}, onWrite: onAuth}
+	p.State = &Char{path: svcPath + "/char1", uuid: StateUUID, flags: []string{"write"}, onWrite: h.OnState}
+	p.Auth = &Char{path: svcPath + "/char2", uuid: AuthUUID, flags: []string{"write", "notify"}, onWrite: h.OnAuth}
+	p.Pair = &Char{path: svcPath + "/char3", uuid: PairUUID, flags: []string{"read", "write", "notify"},
+		onWrite: h.OnPair, onRead: h.PairStatus}
 
 	objects := map[dbus.ObjectPath]map[string]map[string]dbus.Variant{}
 	svcProps := map[string]*prop.Prop{
@@ -118,7 +133,7 @@ func StartPeripheral(adapterName, localName string, onState, onAuth func([]byte)
 	}
 	objects[svcPath] = map[string]map[string]dbus.Variant{ifaceSvc: toVariants(svcProps)}
 
-	for _, c := range []*Char{p.Cmd, p.State, p.Auth} {
+	for _, c := range []*Char{p.Cmd, p.State, p.Auth, p.Pair} {
 		props := map[string]*prop.Prop{
 			"UUID":    {Value: c.uuid},
 			"Service": {Value: svcPath},
@@ -163,10 +178,15 @@ func StartPeripheral(adapterName, localName string, onState, onAuth func([]byte)
 	return p, nil
 }
 
-// Notify sends a notification on AUTH or CMD.
+// Notify sends a notification on CMD, AUTH or PAIR.
 func (p *Peripheral) Notify(uuid string, data []byte) error {
-	if uuid == AuthUUID {
+	switch uuid {
+	case AuthUUID:
 		return p.Auth.notify(data)
+	case PairUUID:
+		return p.Pair.notify(data)
+	case CmdUUID:
+		return p.Cmd.notify(data)
 	}
-	return p.Cmd.notify(data)
+	return fmt.Errorf("no characteristic %s", uuid)
 }

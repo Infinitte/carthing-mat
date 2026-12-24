@@ -3,47 +3,40 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"log"
 	"net/http"
-	"os"
-	"sync/atomic"
 )
 
 func main() {
-	keyPath := flag.String("key", "/etc/carthing-ma/key", "file with the shared key (64 hex)")
+	keyPath := flag.String("key", "/var/local/carthing-ma/key", "where the pairing key is stored (data partition)")
 	listen := flag.String("listen", "127.0.0.1:80", "web UI address")
 	adapter := flag.String("adapter", "hci0", "Bluetooth adapter")
 	name := flag.String("name", "CarThing", "advertised BLE name")
 	flag.Parse()
 
-	raw, err := os.ReadFile(*keyPath)
+	hub, err := NewHub(*keyPath)
 	if err != nil {
-		log.Fatalf("could not read the key: %v", err)
+		log.Fatalf("could not load the pairing key: %v", err)
 	}
-	key, err := ParseKey(string(raw))
-	if err != nil {
-		log.Fatal(err)
+	if hub.Paired() {
+		log.Print("paired: waiting for Home Assistant")
+	} else {
+		log.Print("not paired: add the Car Thing from Home Assistant")
 	}
 
-	hub := NewHub(NewSession(key))
-	var periph atomic.Pointer[Peripheral]
-	// HA can write to AUTH as soon as the service is registered, before
-	// StartPeripheral returns: until then the write is dropped and HA retries.
-	hub.notify = func(uuid string, data []byte) error {
-		p := periph.Load()
-		if p == nil {
-			return errors.New("peripheral not ready yet")
-		}
-		return p.Notify(uuid, data)
-	}
-	p, err := StartPeripheral(*adapter, *name, hub.OnState, hub.OnAuth)
+	p, err := StartPeripheral(*adapter, *name, Handlers{
+		OnState:    hub.OnState,
+		OnAuth:     hub.OnAuth,
+		OnPair:     hub.OnPair,
+		PairStatus: hub.PairStatus,
+	})
 	if err != nil {
 		// runit restarts the service; this usually means bluetoothd is not ready yet.
 		log.Fatalf("could not start the BLE peripheral: %v", err)
 	}
-	periph.Store(p)
+	// Writes that arrive before this are answered with no reply; HA retries.
+	hub.SetRadio(p)
 	log.Printf("advertising %q on %s; UI at http://%s", *name, *adapter, *listen)
 	log.Fatal(http.ListenAndServe(*listen, NewWebHandler(hub)))
 }

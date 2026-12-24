@@ -61,5 +61,23 @@ func NewWebHandler(hub *Hub) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+
+	// Pairing actions from the Car Thing's own screen and knob.
+	post := func(path string, action func() error) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "use POST", http.StatusMethodNotAllowed)
+				return
+			}
+			if err := action(); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
+	post("/pair/accept", hub.Accept)
+	post("/pair/cancel", func() error { hub.CancelPairing(); return nil })
+	post("/pair/forget", hub.Forget)
 	return mux
 }

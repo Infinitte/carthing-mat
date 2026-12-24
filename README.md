@@ -13,21 +13,32 @@ kiosk mode.
 
 ## Building
 
-Requirements: Docker, [`just`](https://github.com/casey/just), and the shared
-key in `carthing_ma.key` (same key as `key:` in the Home Assistant integration).
+Requirements: Docker and [`just`](https://github.com/casey/just).
 
 ```
-cp ../carthing-ma/peripheral/carthing_ma.key .
 just docker-qemu   # once, on non-arm hosts
 just docker-run
 ```
 
-The flashable zip lands in `output/carthing_ma_firmware_<version>.zip`.
+The flashable zip lands in `output/carthing_ma_firmware_<version>.zip`. The
+image is the same for everyone: it carries no key.
 
 ## Flashing
 
 Open [Terbium](https://terbium.app) in Chrome or Edge, hold buttons 1 + 4 while
 plugging in the Car Thing, choose **Local archive** and select the zip.
+
+## Pairing
+
+On first boot the Car Thing asks to be added from Home Assistant, where it
+shows up as discovered once the `carthing_ma` integration is installed. Both
+screens then show the same 6-digit code: confirm on the Car Thing (knob or
+**Confirm**) and in Home Assistant. The key is stored on the data partition
+(`/var/local/carthing-ma/key`), so a factory reset or a flash that wipes data
+means pairing again.
+
+To unpair, hold the knob for 5 seconds on the player screen and choose
+**Forget**, then remove the device in Home Assistant.
 
 ## Boot splash
 

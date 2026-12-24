@@ -1,8 +1,7 @@
 # Build the carthing-ma daemon (BLE peripheral + local UI, UI embedded in the
-# binary) for the Car Thing's armv7 userspace, and check the shared key is here.
-# Go runs inside the official golang image, so the host only needs Docker.
+# binary) for the Car Thing's armv7 userspace. Go runs inside the official
+# golang image, so the host only needs Docker.
 prepare:
-    @test -f carthing_ma.key || (echo "Missing carthing_ma.key: copy it from carthing-ma/peripheral/carthing_ma.key" && exit 1)
     docker run --rm --user "$(id -u):$(id -g)" \
       -v "{{justfile_directory()}}:/work" -w /work/app \
       -e GOOS=linux -e GOARCH=arm -e GOARM=7 -e CGO_ENABLED=0 \

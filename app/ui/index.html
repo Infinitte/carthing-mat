@@ -6,57 +6,130 @@
 <style>
   html, body { margin: 0; height: 100%; background: #121212; color: #fff;
     font-family: sans-serif; overflow: hidden; user-select: none; }
-  body { display: flex; flex-direction: column; justify-content: center;
-    align-items: center; text-align: center; }
+  .screen { position: absolute; inset: 0; display: flex; flex-direction: column;
+    justify-content: center; align-items: center; text-align: center; }
+  .hidden { display: none !important; }
+  h1 { font-size: 40px; margin: 0 0 16px; }
+  p { font-size: 26px; color: #aaa; margin: 6px 40px; }
+  #code { font-size: 120px; font-weight: bold; letter-spacing: 12px; margin: 8px 0 16px;
+    font-family: monospace; }
+  .actions { margin-top: 28px; display: flex; gap: 32px; }
+  .actions button { font-size: 28px; padding: 18px 40px; border-radius: 40px; border: 0;
+    background: #2a2a2a; color: #fff; }
+  .actions button.primary { background: #18bcf2; color: #00131a; font-weight: bold; }
   #title { font-size: 48px; font-weight: bold; max-width: 90%;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #artist { font-size: 32px; color: #aaa; margin-top: 8px; max-width: 90%;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #controls { margin-top: 40px; display: flex; gap: 48px; }
-  button { width: 120px; height: 120px; border-radius: 60px; border: 0;
+  #controls button { width: 120px; height: 120px; border-radius: 60px; border: 0;
     background: #2a2a2a; display: flex; align-items: center; justify-content: center; }
-  button:active { background: #444; }
+  button:active { filter: brightness(1.4); }
   /* Inline SVG icons: the image ships no emoji or symbol fonts. */
   svg { width: 56px; height: 56px; fill: #fff; }
-  .hidden { display: none; }
   #volume { margin-top: 32px; font-size: 24px; color: #888; }
-  #status { position: absolute; top: 16px; font-size: 22px; color: #e0a030; }
+  #status { position: absolute; top: 16px; width: 100%; text-align: center;
+    font-size: 22px; color: #e0a030; }
 </style>
 </head>
 <body>
-<div id="status">Waiting for Home Assistant…</div>
-<div id="title">—</div>
-<div id="artist"></div>
-<div id="controls">
-  <button data-op="3" aria-label="Previous">
-    <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
-  </button>
-  <button data-op="1" aria-label="Play or pause">
-    <svg id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-    <svg id="icon-pause" class="hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
-  </button>
-  <button data-op="2" aria-label="Next">
-    <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zM16 6v12h2V6z"/></svg>
-  </button>
+
+<div id="screen-unpaired" class="screen hidden">
+  <h1>Pair with Home Assistant</h1>
+  <p>In Home Assistant, open Settings &gt; Devices &amp; services.</p>
+  <p>This Car Thing appears as discovered: press Add.</p>
 </div>
-<div id="volume"></div>
+
+<div id="screen-confirm" class="screen hidden">
+  <h1>Pairing code</h1>
+  <div id="code"></div>
+  <p id="confirm-help">Check that Home Assistant shows the same code, then press the knob.</p>
+  <div class="actions" id="confirm-actions">
+    <button id="btn-cancel">Cancel</button>
+    <button id="btn-accept" class="primary">Confirm</button>
+  </div>
+</div>
+
+<div id="screen-forget" class="screen hidden">
+  <h1>Forget Home Assistant?</h1>
+  <p>The Car Thing goes back to pairing mode.</p>
+  <p>Remove it in Home Assistant too before pairing again.</p>
+  <div class="actions">
+    <button id="btn-keep">Keep</button>
+    <button id="btn-forget" class="primary">Forget</button>
+  </div>
+</div>
+
+<div id="screen-player" class="screen hidden">
+  <div id="status">Waiting for Home Assistant…</div>
+  <div id="title">—</div>
+  <div id="artist"></div>
+  <div id="controls">
+    <button data-op="3" aria-label="Previous">
+      <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+    </button>
+    <button data-op="1" aria-label="Play or pause">
+      <svg id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+      <svg id="icon-pause" class="hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6zm8-14v14h4V5z"/></svg>
+    </button>
+    <button data-op="2" aria-label="Next">
+      <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zM16 6v12h2V6z"/></svg>
+    </button>
+  </div>
+  <div id="volume"></div>
+</div>
+
 <script>
   var OP = { playPause: 1, next: 2, previous: 3, volUp: 4, volDown: 5 };
+  var LONG_PRESS_MS = 5000;
+  var view = { mode: 'unpaired' };
+  var forgetOpen = false;
 
-  function send(op) {
-    fetch('/cmd?op=' + op, { method: 'POST' });
+  function $(id) { return document.getElementById(id); }
+  function post(path) { return fetch(path, { method: 'POST' }); }
+  function send(op) { post('/cmd?op=' + op); }
+
+  function render() {
+    var screen = forgetOpen ? 'forget' : view.mode === 'paired' ? 'player' : view.mode;
+    ['unpaired', 'confirm', 'forget', 'player'].forEach(function (s) {
+      $('screen-' + s).classList.toggle('hidden', s !== screen);
+    });
+    if (view.mode === 'confirm') {
+      $('code').textContent = view.code;
+      $('confirm-actions').classList.toggle('hidden', !!view.accepted);
+      $('confirm-help').textContent = view.accepted
+        ? 'Confirmed here. Finish in Home Assistant.'
+        : 'Check that Home Assistant shows the same code, then press the knob.';
+    }
+    if (view.mode === 'paired') {
+      var p = view.player || {}, playing = p.s === 'playing';
+      $('status').style.display = view.linked ? 'none' : 'block';
+      $('title').textContent = p.t || '—';
+      $('artist').textContent = p.a || '';
+      $('icon-play').classList.toggle('hidden', playing);
+      $('icon-pause').classList.toggle('hidden', !playing);
+      $('volume').textContent = view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
+    }
   }
+
+  function accept() { post('/pair/accept'); }
+  function forget() { forgetOpen = false; post('/pair/forget'); render(); }
 
   document.querySelectorAll('button[data-op]').forEach(function (b) {
     b.addEventListener('click', function () { send(+b.dataset.op); });
   });
+  $('btn-accept').addEventListener('click', accept);
+  $('btn-cancel').addEventListener('click', function () { post('/pair/cancel'); });
+  $('btn-forget').addEventListener('click', forget);
+  $('btn-keep').addEventListener('click', function () { forgetOpen = false; render(); });
 
   // The knob arrives as a horizontal wheel (negative deltaX = clockwise).
-  // Debounce: steps closer than 55 ms, or direction changes
-  // within 140 ms, are encoder noise.
+  // Debounce: steps closer than 55 ms, or direction changes within 140 ms,
+  // are encoder noise.
   var lastAt = 0, lastDir = 1;
   window.addEventListener('wheel', function (e) {
     e.preventDefault();
+    if (view.mode !== 'paired' || forgetOpen) return;
     var dir = e.deltaX < 0 ? 1 : e.deltaX > 0 ? -1 : 0;
     if (!dir) return;
     var now = Date.now(), since = now - lastAt;
@@ -65,22 +138,40 @@
     send(dir > 0 ? OP.volUp : OP.volDown);
   }, { passive: false, capture: true });
 
-  // Pressing the knob arrives as Enter.
+  // Pressing the knob arrives as Enter. A short press acts on the current
+  // screen; holding it for 5 s while paired offers to forget the pairing.
+  var pressed = false, longFired = false, longTimer = null;
   window.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); send(OP.playPause); }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (e.repeat || pressed) return;
+    pressed = true; longFired = false;
+    if (view.mode === 'paired' && !forgetOpen) {
+      longTimer = setTimeout(function () {
+        longTimer = null; longFired = true; forgetOpen = true; render();
+      }, LONG_PRESS_MS);
+    }
   });
+  window.addEventListener('keyup', function (e) {
+    if (e.key !== 'Enter' || !pressed) return;
+    e.preventDefault();
+    pressed = false;
+    if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+    if (!longFired) shortPress(); // a long press already opened the dialog
+  });
+  function shortPress() {
+    if (forgetOpen) { forget(); return; }
+    if (view.mode === 'confirm' && !view.accepted) { accept(); return; }
+    if (view.mode === 'paired') send(OP.playPause);
+  }
 
   var events = new EventSource('/events');
   events.onmessage = function (msg) {
-    var view = JSON.parse(msg.data), p = view.player, playing = p.s === 'playing';
-    document.getElementById('status').style.display = view.linked ? 'none' : 'block';
-    document.getElementById('title').textContent = p.t || '—';
-    document.getElementById('artist').textContent = p.a || '';
-    document.getElementById('icon-play').classList.toggle('hidden', playing);
-    document.getElementById('icon-pause').classList.toggle('hidden', !playing);
-    document.getElementById('volume').textContent =
-      view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
+    view = JSON.parse(msg.data);
+    if (view.mode !== 'paired') forgetOpen = false;
+    render();
   };
+  render();
 </script>
 </body>
 </html>

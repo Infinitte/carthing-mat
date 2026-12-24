@@ -3,4 +3,5 @@ exec 2>&1
 sv check dbus > /dev/null || exit 1
 sv check bluetoothd > /dev/null || exit 1
 sv check bluetooth_adapter > /dev/null || exit 1
-exec /usr/bin/carthing-ma -key /etc/carthing-ma/key -listen 127.0.0.1:80
+# The pairing key lives on the data partition: /var/local/carthing-ma/key
+exec /usr/bin/carthing-ma -listen 127.0.0.1:80
