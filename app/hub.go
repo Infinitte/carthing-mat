@@ -22,6 +22,7 @@ type PlayerState struct {
 	Title   string    `json:"t"`
 	Artist  string    `json:"a"`
 	Album   string    `json:"al,omitempty"`
+	List    string    `json:"pl,omitempty"` // playlist started from the Car Thing
 	Volume  float64   `json:"v"`
 	ArtID   uint32    `json:"art,omitempty"` // 0 = no art
 	Presets []*string `json:"p,omitempty"`   // names of presets 1-4, null if empty

@@ -1,0 +1,85 @@
+name: Build firmware
+
+# Every push to main builds the image and keeps it as a workflow artifact.
+# Pushing a tag like v0.4.0 also publishes it as a GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - name: go vet and test
+        working-directory: app
+        run: |
+          go vet ./...
+          go test -race ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # to publish releases
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "image=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Register qemu for armv7
+        run: just docker-qemu
+
+      - name: Build image
+        env:
+          IMAGE_VERSION: ${{ steps.version.outputs.image }}
+        run: just docker-run
+
+      - name: Checksum
+        run: |
+          cd output
+          sha256sum *.zip | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: carthing-ma-firmware-${{ steps.version.outputs.image }}
+          path: |
+            output/*.zip
+            output/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            output/*.zip
+            output/SHA256SUMS
+          generate_release_notes: true
+          fail_on_unmatched_files: true

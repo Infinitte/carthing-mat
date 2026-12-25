@@ -33,11 +33,15 @@
   #art { width: 300px; height: 300px; margin: 36px 32px 0 40px; border-radius: 12px;
     background: #2a2a2a center / cover no-repeat; flex: none; }
   #meta { flex: 1; min-width: 0; text-align: left; margin-top: 36px; margin-right: 32px; }
-  #title { font-size: 40px; font-weight: bold; white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; }
-  #artist, #album { font-size: 26px; color: #aaa; margin-top: 8px; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; }
-  #album { font-size: 22px; color: #777; }
+  #screen-player { background: #121212; }
+  /* Long text scrolls instead of being cut (see marquee()). */
+  .marquee { white-space: nowrap; overflow: hidden; text-overflow: clip !important; }
+  .marquee span { display: inline-block; white-space: nowrap; }
+  #playlist { font-size: 20px; color: #18bcf2; margin-bottom: 8px; font-weight: bold;
+    text-transform: uppercase; letter-spacing: 1px; }
+  #title { font-size: 40px; font-weight: bold; }
+  #artist, #album { font-size: 26px; color: #bbb; margin-top: 8px; }
+  #album { font-size: 22px; color: #999; }
   #controls { margin-top: 32px; display: flex; align-items: center; }
   #controls button { width: 96px; height: 96px; border-radius: 48px; border: 0; margin-right: 20px;
     background: #2a2a2a; display: flex; align-items: center; justify-content: center; }
@@ -102,9 +106,10 @@
   <div id="presets"></div>
   <div id="art"></div>
   <div id="meta">
-    <div id="title">—</div>
-    <div id="artist"></div>
-    <div id="album"></div>
+    <div id="playlist" class="marquee"></div>
+    <div id="title" class="marquee">—</div>
+    <div id="artist" class="marquee"></div>
+    <div id="album" class="marquee"></div>
     <div id="controls">
       <button data-op="previous" aria-label="Previous">
         <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
@@ -133,7 +138,7 @@
 <div id="screen-clock" class="screen hidden">
   <div id="clock-time"></div>
   <div id="clock-date"></div>
-  <div id="clock-song"></div>
+  <div id="clock-song" class="marquee"></div>
 </div>
 
 <div id="screen-power" class="screen hidden">
@@ -194,9 +199,11 @@
   function renderPlayer() {
     var p = player(), playing = p.s === 'playing';
     $('status').style.display = view.linked ? 'none' : 'block';
-    $('title').textContent = p.t || '—';
-    $('artist').textContent = p.a || '';
-    $('album').textContent = p.al || '';
+    marquee($('playlist'), p.pl ? 'Playlist · ' + p.pl : '');
+    $('playlist').classList.toggle('hidden', !p.pl);
+    marquee($('title'), p.t || '—');
+    marquee($('artist'), p.a || '');
+    marquee($('album'), p.al || '');
     $('icon-play').classList.toggle('hidden', playing);
     $('icon-pause').classList.toggle('hidden', !playing);
     $('volume').textContent = view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
@@ -205,6 +212,7 @@
     if (art !== shownArt) {
       shownArt = art;
       $('art').style.backgroundImage = art ? 'url(/art?id=' + art + ')' : 'none';
+      albumColors(art);
     }
     var presets = p.p || [null, null, null, null], html = '';
     for (var i = 0; i < 4; i++) {
@@ -226,10 +234,12 @@
     box.innerHTML = '';
     lib.items.slice(start, start + rows).forEach(function (item, k) {
       var row = document.createElement('div');
-      row.className = 'row' + (start + k === lib.sel ? ' sel' : '');
+      var selected = start + k === lib.sel;
+      row.className = 'row' + (selected ? ' sel marquee' : '');
       row.textContent = item.n;
       row.addEventListener('click', function () { lib.sel = start + k; playSelected(); });
       box.appendChild(row);
+      if (selected) marquee(row, item.n);
     });
   }
 
@@ -249,7 +259,7 @@
     $('clock-time').textContent = pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes());
     $('clock-date').textContent = DAYS[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()];
     var p = player();
-    $('clock-song').textContent = p.s === 'playing' && p.t ? p.t + (p.a ? ' · ' + p.a : '') : '';
+    marquee($('clock-song'), p.s === 'playing' && p.t ? p.t + (p.a ? ' · ' + p.a : '') : '');
   }
   setInterval(function () { if (overlay === 'clock') renderClock(); }, 1000);
 
@@ -258,9 +268,63 @@
     for (var i = 0; i < items.length; i++) items[i].classList.toggle('sel', i === power.sel);
   }
 
+  // Scroll text that does not fit: pause, scroll to the end, pause, back.
+  // Uses the Web Animations API (Chromium 69 has it) on the inner span.
+  function marquee(el, text) {
+    if (el._text === text && el._w === el.clientWidth) return;
+    el._text = text;
+    el._w = el.clientWidth;
+    if (el._anim) { el._anim.cancel(); el._anim = null; }
+    el.innerHTML = '';
+    var span = document.createElement('span');
+    span.textContent = text;
+    el.appendChild(span);
+    var over = span.offsetWidth - el.clientWidth;
+    if (over <= 0 || !el.clientWidth) return;
+    var move = over * 30; // ~33 px/s
+    var total = move + 4000; // 2 s pause at each end
+    el._anim = span.animate([
+      { transform: 'translateX(0)', offset: 0 },
+      { transform: 'translateX(0)', offset: 2000 / total },
+      { transform: 'translateX(-' + over + 'px)', offset: (2000 + move) / total },
+      { transform: 'translateX(-' + over + 'px)', offset: 1 }
+    ], { duration: total, iterations: Infinity, direction: 'alternate' });
+  }
+
+  // Background from the album art: a gradient between its average colour and
+  // its most vivid area, darkened so the white text stays readable.
+  function albumColors(art) {
+    var bg = $('screen-player');
+    if (!art) { bg.style.background = '#121212'; return; }
+    var img = new Image();
+    img.onload = function () {
+      if (art !== shownArt) return;
+      var c = document.createElement('canvas');
+      c.width = c.height = 12;
+      var ctx = c.getContext('2d');
+      ctx.drawImage(img, 0, 0, 12, 12);
+      var d = ctx.getImageData(0, 0, 12, 12).data, sum = [0, 0, 0], n = 0, vivid = null, best = -1;
+      for (var i = 0; i < d.length; i += 4) {
+        var r = d[i], g = d[i + 1], b = d[i + 2];
+        sum[0] += r; sum[1] += g; sum[2] += b; n++;
+        var sat = Math.max(r, g, b) - Math.min(r, g, b);
+        if (sat > best) { best = sat; vivid = [r, g, b]; }
+      }
+      var avg = [sum[0] / n, sum[1] / n, sum[2] / n];
+      bg.style.background = 'linear-gradient(135deg, ' + dark(vivid, 0.55) + ' 0%, ' +
+        dark(avg, 0.4) + ' 55%, #121212 100%)';
+    };
+    img.src = '/art?id=' + art;
+  }
+  function dark(rgb, max) {
+    // Scale so the brightest channel is at most max * 255.
+    var top = Math.max(rgb[0], rgb[1], rgb[2], 1), k = Math.min(1, (max * 255) / top);
+    return 'rgb(' + Math.round(rgb[0] * k) + ',' + Math.round(rgb[1] * k) + ',' + Math.round(rgb[2] * k) + ')';
+  }
+
   // --- Actions -----------------------------------------------------------
 
-  function open(name) { overlay = name; render(); }
+  function open(name) { overlay = name; render(); if (name === 'clock') renderClock(); }
   function back() {
     if (view.mode !== 'paired') return;
     overlay = null;
@@ -374,7 +438,7 @@
   }
   function shortPress(code) {
     if (code === 'Enter') knobPress();
-    else if (code === 'Escape') back();
+    else if (code === 'Escape') { if (view.mode === 'paired' && !overlay) openLibrary(); else back(); }
     else if (code === 'KeyM') { if (view.mode === 'paired') open(overlay === 'clock' ? null : 'clock'); }
     else if (/^Digit[1-4]$/.test(code) && view.mode === 'paired' && view.linked) presetPlay(+code.charAt(5));
   }
