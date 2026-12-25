@@ -28,7 +28,7 @@ func newTestHub(t *testing.T, key []byte) (*Hub, *fakeRadio, string) {
 			t.Fatal(err)
 		}
 	}
-	hub, err := NewHub(path)
+	hub, err := NewHub(path, "v9.9.9")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,5 +263,53 @@ func TestArtServedFromState(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET /art?id=6 = %d", resp.StatusCode)
+	}
+}
+
+// haSeal builds a message the way bridge.py does (direction "S").
+func haSeal(ks []byte, seq uint32, body []byte) []byte {
+	s := []byte{byte(seq >> 24), byte(seq >> 16), byte(seq >> 8), byte(seq)}
+	msg := append(append([]byte(nil), s...), body...)
+	return append(msg, mac(ks, []byte("S"), s, body)[:16]...)
+}
+
+func TestHelloAfterFirstMessage(t *testing.T) {
+	hub, radio, _ := newTestHub(t, make([]byte, 32))
+	hub.OnAuth(make([]byte, 16))
+	ks := hub.session.session
+	state := haSeal(ks, 1, append([]byte{KindState}, []byte(`{"s":"paused","proto":5,"need":4}`)...))
+	for _, c := range Frame(state, maxChunk) {
+		hub.OnState(c)
+	}
+	var r Reassembler
+	var hello []byte
+	for _, s := range radio.sent {
+		uuid, data, _ := strings.Cut(s, ":")
+		if uuid != CmdUUID {
+			continue
+		}
+		b, _ := hex.DecodeString(data)
+		if msg := r.Add(b); msg != nil {
+			hello = msg
+		}
+	}
+	if hello == nil {
+		t.Fatal("no hello sent")
+	}
+	body := hello[4 : len(hello)-16]
+	if !strings.Contains(string(body), `"op":"hello"`) || !strings.Contains(string(body), `"fw":"v9.9.9"`) ||
+		!strings.Contains(string(body), `"proto":5`) {
+		t.Fatalf("hello = %s", body)
+	}
+	// Only once per session.
+	n := len(radio.sent)
+	for _, c := range Frame(haSeal(ks, 2, append([]byte{KindState}, []byte(`{"s":"playing"}`)...)), maxChunk) {
+		hub.OnState(c)
+	}
+	if len(radio.sent) != n {
+		t.Fatal("hello sent twice")
+	}
+	if hub.view.Player.Need != 0 || hub.view.Firmware != "v9.9.9" || hub.view.Protocol != Protocol {
+		t.Fatalf("view = %+v", hub.view)
 	}
 }

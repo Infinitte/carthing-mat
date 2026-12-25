@@ -6,6 +6,8 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 )
 
 func main() {
@@ -13,9 +15,16 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:80", "web UI address")
 	adapter := flag.String("adapter", "hci0", "Bluetooth adapter")
 	name := flag.String("name", "CarThing", "advertised BLE name")
+	versionFile := flag.String("version-file", "/etc/carthing-ma/version.txt", "firmware version")
 	flag.Parse()
 
-	hub, err := NewHub(*keyPath)
+	version := "unknown"
+	if raw, err := os.ReadFile(*versionFile); err == nil {
+		version = strings.TrimSpace(string(raw))
+	}
+	log.Printf("carthing-ma %s, protocol %d", version, Protocol)
+
+	hub, err := NewHub(*keyPath, version)
 	if err != nil {
 		log.Fatalf("could not load the pairing key: %v", err)
 	}

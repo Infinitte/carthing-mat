@@ -4,7 +4,9 @@
     "step": {
       "user": {
         "description": "Choose the Car Thing to pair.",
-        "data": { "address": "Car Thing" }
+        "data": {
+          "address": "Car Thing"
+        }
       },
       "confirm": {
         "description": "Pair {name}? Keep the Car Thing close: it will show a 6-digit code."
@@ -18,7 +20,9 @@
       },
       "player": {
         "description": "Choose the Music Assistant player this Car Thing controls.",
-        "data": { "media_player": "Player" }
+        "data": {
+          "media_player": "Player"
+        }
       }
     },
     "error": {
@@ -36,8 +40,23 @@
     "step": {
       "init": {
         "description": "Choose the Music Assistant player this Car Thing controls.",
-        "data": { "media_player": "Player" }
+        "data": {
+          "media_player": "Player"
+        }
       }
+    }
+  },
+  "entity": {
+    "update": {
+      "firmware": {
+        "name": "Firmware"
+      }
+    }
+  },
+  "issues": {
+    "firmware_outdated": {
+      "title": "Car Thing firmware is too old",
+      "description": "The Car Thing runs mat firmware {installed}, which this version of the integration no longer supports. Some or all features will not work until you update it.\n\nDownload the latest firmware from {url}, open Terbium in Chrome or Edge, hold buttons 1 + 4 while plugging the Car Thing into your computer, choose Local archive and select the zip. The pairing is kept."
     }
   }
 }

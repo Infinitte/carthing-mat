@@ -18,3 +18,24 @@ MAX_CHUNK = 20
 
 # Largest attribute value allowed by the Bluetooth spec, whatever the MTU.
 MAX_ATTRIBUTE = 512
+
+# Session protocol spoken by this integration, and the oldest firmware
+# protocol it still works with. Raise MIN_FIRMWARE_PROTOCOL only when a change
+# cannot work with older firmware: users then get a Repairs issue and the Car
+# Thing shows a banner asking for a firmware update.
+#   4  framed messages, state, lists, art
+#   5  hello: the Car Thing reports its firmware, protocol and features
+PROTOCOL = 5
+MIN_FIRMWARE_PROTOCOL = 4
+
+# What a firmware that predates the hello (protocol 4) can show.
+LEGACY_FEATURES = frozenset({"art", "list", "presets", "clock", "playlist"})
+LEGACY_VERSION = "0.4.0"
+
+GITHUB_REPO = "Infinitte/carthing-mat"
+RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
+
+
+def signal_firmware(entry_id: str) -> str:
+    """Dispatcher signal sent when the Car Thing reports its firmware."""
+    return f"{DOMAIN}_{entry_id}_firmware"

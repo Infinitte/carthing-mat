@@ -58,6 +58,20 @@ on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
 - **Top-right button**: press for the clock, hold for the restart and power-off menu.
 - **Hold the knob for 5 seconds** on the player to forget the pairing.
 
+After 5 minutes paused on the player with no input, the Car Thing switches to the
+clock, which moves a little every minute to avoid burning in the screen. Any
+input, or playback starting, brings the player back.
+
+## Updates
+
+HACS updates the integration. The firmware is flashed by hand with Terbium (the
+pairing and presets are kept), and Home Assistant tells you when to:
+
+- The Car Thing's **Firmware** entity shows the installed and the latest version,
+  and appears in **Settings > Updates** when a new firmware is out.
+- If an integration update ever needs a newer firmware, Home Assistant raises an
+  issue in **Settings > Repairs** and the Car Thing shows a red banner.
+
 ## Security note
 
 The firmware enables SSH over the USB connection as `root` / `thing`. Change

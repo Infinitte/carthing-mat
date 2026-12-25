@@ -32,6 +32,18 @@ const (
 	AuthUUID    = "4d410003-6d61-4000-8000-000000000001"
 )
 
+// Protocol is the session protocol this firmware speaks. HA tells us the
+// minimum it needs (PlayerState.Need); if that is higher, the UI asks the
+// user to update the firmware.
+//
+//	4  framed messages, state, lists, art
+//	5  hello: the Car Thing reports its firmware, protocol and features
+const Protocol = 5
+
+// Features lists what this firmware can show, so a newer integration can
+// leave out what an older firmware does not support.
+var Features = []string{"art", "list", "presets", "clock", "playlist"}
+
 // Kinds of messages from HA.
 const (
 	KindState = 0x01 // JSON PlayerState

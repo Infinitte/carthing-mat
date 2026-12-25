@@ -70,6 +70,9 @@
   #clock-song { font-size: 24px; color: #666; margin-top: 24px; max-width: 90%; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; }
 
+  #clock-box { text-align: center; transition: transform 1s; }
+  #update { position: absolute; left: 0; right: 0; top: 0; height: 36px; line-height: 36px;
+    background: #b3261e; color: #fff; font-size: 20px; text-align: center; z-index: 5; }
   #toast { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: #2a2a2a; color: #fff; font-size: 24px; padding: 12px 28px; border-radius: 30px;
     opacity: 0; transition: opacity 0.2s; pointer-events: none; white-space: nowrap; }
@@ -138,9 +141,11 @@
 </div>
 
 <div id="screen-clock" class="screen hidden">
-  <div id="clock-time"></div>
-  <div id="clock-date"></div>
-  <div id="clock-song" class="marquee"></div>
+  <div id="clock-box">
+    <div id="clock-time"></div>
+    <div id="clock-date"></div>
+    <div id="clock-song" class="marquee"></div>
+  </div>
 </div>
 
 <div id="screen-power" class="screen hidden">
@@ -151,10 +156,15 @@
   </div>
 </div>
 
+<div id="update" class="hidden">Firmware update needed: see Settings &gt; Repairs in Home Assistant</div>
 <div id="toast"></div>
 
 <script>
   var PRESET_HOLD_MS = 2000, POWER_HOLD_MS = 1500, FORGET_HOLD_MS = 5000;
+  // Burn-in care: after this long paused on the player with no input, show
+  // the clock; the clock moves a little every minute.
+  var SCREENSAVER_MS = 5 * 60 * 1000, CLOCK_SHIFT_PX = { x: 60, y: 40 };
+  var lastInput = Date.now(), saver = false;
   var view = { mode: 'unpaired', player: {} };
   // Overlay on top of the paired player: null, 'library', 'clock', 'power', 'forget'.
   var overlay = null;
@@ -191,6 +201,8 @@
         ? 'Confirmed here. Finish in Home Assistant.'
         : 'Check that Home Assistant shows the same code, then press the knob.';
     }
+    var p0 = view.player || {};
+    $('update').classList.toggle('hidden', !(view.mode === 'paired' && p0.need && view.protocol && p0.need > view.protocol));
     if (screen === 'player') renderPlayer();
     if (screen === 'library') renderLibrary();
     if (screen === 'clock') renderClock();
@@ -264,6 +276,38 @@
     marquee($('clock-song'), p.s === 'playing' && p.t ? p.t + (p.a ? ' · ' + p.a : '') : '');
   }
   setInterval(function () { if (overlay === 'clock') renderClock(); }, 1000);
+  // Move the clock to a new random spot every minute so the digits, and the
+  // colon above all, do not stay on the same pixels.
+  function shiftClock() {
+    var x = Math.round((Math.random() * 2 - 1) * CLOCK_SHIFT_PX.x);
+    var y = Math.round((Math.random() * 2 - 1) * CLOCK_SHIFT_PX.y);
+    $('clock-box').style.transform = 'translate(' + x + 'px,' + y + 'px)';
+  }
+  setInterval(shiftClock, 60 * 1000);
+
+  // Screensaver: paused (or stopped) on the player, nothing touched for a while.
+  setInterval(function () {
+    var p = player();
+    if (view.mode === 'paired' && !overlay && p.s !== 'playing' && Date.now() - lastInput > SCREENSAVER_MS) {
+      saver = true;
+      open('clock');
+    }
+    // Playback started again while the screensaver was up: back to the player.
+    if (saver && overlay === 'clock' && p.s === 'playing') wake();
+  }, 5000);
+  function wake() { saver = false; overlay = null; render(); }
+  // Any input counts as activity; while the screensaver is up it only wakes.
+  function activity(e) {
+    lastInput = Date.now();
+    if (!saver) return false;
+    if (e) { e.preventDefault(); e.stopImmediatePropagation(); }
+    wake();
+    return true;
+  }
+  window.addEventListener('wheel', activity, { passive: false, capture: true });
+  window.addEventListener('keydown', function (e) { if (saver) activity(e); else lastInput = Date.now(); }, true);
+  window.addEventListener('touchstart', activity, { passive: false, capture: true });
+  window.addEventListener('mousedown', activity, true);
 
   function renderPower() {
     var items = $('power-menu').children;
@@ -326,9 +370,10 @@
 
   // --- Actions -----------------------------------------------------------
 
-  function open(name) { overlay = name; render(); if (name === 'clock') renderClock(); }
+  function open(name) { overlay = name; render(); if (name === 'clock') { shiftClock(); renderClock(); } }
   function back() {
     if (view.mode !== 'paired') return;
+    saver = false;
     overlay = null;
     render();
   }

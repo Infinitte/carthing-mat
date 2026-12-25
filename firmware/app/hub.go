@@ -24,11 +24,13 @@ type PlayerState struct {
 	Album   string    `json:"al,omitempty"`
 	List    string    `json:"pl,omitempty"` // playlist started from the Car Thing
 	Volume  float64   `json:"v"`
-	ArtID   uint32    `json:"art,omitempty"` // 0 = no art
-	Presets []*string `json:"p,omitempty"`   // names of presets 1-4, null if empty
-	Now     int64     `json:"now,omitempty"` // HA's clock, Unix seconds
-	TZ      int       `json:"tz,omitempty"`  // HA's UTC offset, seconds
-	Library bool      `json:"lib,omitempty"` // playlists can be browsed
+	ArtID   uint32    `json:"art,omitempty"`   // 0 = no art
+	Presets []*string `json:"p,omitempty"`     // names of presets 1-4, null if empty
+	Now     int64     `json:"now,omitempty"`   // HA's clock, Unix seconds
+	TZ      int       `json:"tz,omitempty"`    // HA's UTC offset, seconds
+	Library bool      `json:"lib,omitempty"`   // playlists can be browsed
+	Proto   int       `json:"proto,omitempty"` // HA's protocol
+	Need    int       `json:"need,omitempty"`  // minimum firmware protocol HA needs
 }
 
 // MediaList is a page of playlists, sent by HA as KindList.
@@ -59,6 +61,8 @@ type View struct {
 	List     *MediaList  `json:"list,omitempty"`
 	ListSeq  int         `json:"listSeq,omitempty"` // bumps on every list from HA
 	Clock    bool        `json:"clock,omitempty"`   // the system clock was set from HA
+	Firmware string      `json:"fw"`                // this firmware's version
+	Protocol int         `json:"protocol"`          // this firmware's protocol
 }
 
 // Radio is what the hub needs from the BLE side.
@@ -84,12 +88,15 @@ type Hub struct {
 	expiry  *time.Timer
 	art     []byte // JPEG for view.Player.ArtID
 	artID   uint32
+	version string
+	hello   bool // hello sent in this session
 }
 
 // NewHub loads the stored key, if any. A missing key means unpaired.
-func NewHub(keyPath string) (*Hub, error) {
-	h := &Hub{keyPath: keyPath, pairer: NewPairer(), subs: map[chan View]struct{}{}}
+func NewHub(keyPath, version string) (*Hub, error) {
+	h := &Hub{keyPath: keyPath, version: version, pairer: NewPairer(), subs: map[chan View]struct{}{}}
 	h.view.Mode = ModeUnpaired
+	h.view.Firmware, h.view.Protocol = version, Protocol
 	raw, err := os.ReadFile(keyPath)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -296,6 +303,7 @@ func (h *Hub) OnAuth(nonceH []byte) {
 		return
 	}
 	log.Print("new session with Home Assistant")
+	h.hello = false
 	h.view.Linked = true
 	h.publishLocked()
 }
@@ -314,6 +322,12 @@ func (h *Hub) OnState(chunk []byte) {
 	}
 	if body == nil {
 		return
+	}
+	// The first message HA manages to send proves it is listening: answer
+	// with our versions (sending them with AUTH could race HA's setup).
+	if !h.hello {
+		h.hello = true
+		h.sendLocked(h.helloMsg())
 	}
 	kind, content := body[0], body[1:]
 	switch kind {
@@ -363,10 +377,21 @@ func (h *Hub) Art(id uint32) []byte {
 	return h.art
 }
 
+func (h *Hub) helloMsg() []byte {
+	msg, _ := json.Marshal(map[string]any{
+		"op": "hello", "fw": h.version, "proto": Protocol, "features": Features,
+	})
+	return msg
+}
+
 // Send sends a JSON command to HA. It returns false if there is no session yet.
 func (h *Hub) Send(cmd []byte) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.sendLocked(cmd)
+}
+
+func (h *Hub) sendLocked(cmd []byte) bool {
 	if h.session == nil || h.radio == nil {
 		return false
 	}

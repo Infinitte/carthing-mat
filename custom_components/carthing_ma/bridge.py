@@ -40,6 +40,8 @@ from homeassistant.components import bluetooth
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
@@ -47,7 +49,20 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import AUTH_UUID, CMD_UUID, DOMAIN, MAX_ATTRIBUTE, MAX_CHUNK, STATE_UUID
+from .const import (
+    AUTH_UUID,
+    CMD_UUID,
+    DOMAIN,
+    LEGACY_FEATURES,
+    LEGACY_VERSION,
+    MAX_ATTRIBUTE,
+    MAX_CHUNK,
+    MIN_FIRMWARE_PROTOCOL,
+    PROTOCOL,
+    RELEASES_URL,
+    STATE_UUID,
+    signal_firmware,
+)
 from .pairing import Reassembler, frame
 
 _LOGGER = logging.getLogger(__package__)
@@ -59,6 +74,9 @@ RETRY_AFTER_FAILURE = 30
 # always advertises the same thing never fires the callback again. This
 # periodic poll retries on its own.
 POLL_INTERVAL = timedelta(seconds=15)
+# A firmware that has not said hello this long after our first message
+# predates protocol 5.
+HELLO_TIMEOUT = 15
 
 KIND_STATE = 0x01
 KIND_LIST = 0x02
@@ -103,6 +121,7 @@ class CarThingBridge:
         self, hass: HomeAssistant, entry_id: str, address: str, key: bytes, entity_id: str
     ) -> None:
         self.hass = hass
+        self.entry_id = entry_id
         self.address = address
         self.entity_id = entity_id
         self._key = key
@@ -130,6 +149,11 @@ class CarThingBridge:
         self._art_source: str | None = None
         self._art_id = 0  # id of the art the Car Thing has, 0 = none
         self._art_counter = 0
+        # What the Car Thing reported in its hello (None until it does).
+        self.firmware_version: str | None = None
+        self.firmware_protocol: int | None = None
+        self.features: frozenset[str] = LEGACY_FEATURES
+        self._hello_timer: asyncio.TimerHandle | None = None
 
     async def async_start(self) -> None:
         stored = await self._store.async_load() or {}
@@ -165,6 +189,8 @@ class CarThingBridge:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self._hello_timer is not None:
+            self._hello_timer.cancel()
         if self._client is not None:
             await self._client.disconnect()
             self._client = None
@@ -295,6 +321,12 @@ class CarThingBridge:
             self._art_source = None
             self._art_id = 0
             self._retry_at.pop(address, None)
+            # The Car Thing may have been reflashed: wait for its hello again.
+            # The version stays as it was until then, so the UI does not blink.
+            self.firmware_protocol = None
+            if self._hello_timer is not None:
+                self._hello_timer.cancel()
+            self._hello_timer = self.hass.loop.call_later(HELLO_TIMEOUT, self._no_hello)
             _LOGGER.info(
                 "Connected and authenticated with the Car Thing %s via %s (MTU %s)",
                 address,
@@ -402,6 +434,8 @@ class CarThingBridge:
                 await self._play(self._preset(cmd), f"preset {cmd['n']}")
             elif op == "preset_save":
                 await self._save_preset(cmd)
+            elif op == "hello":
+                self._on_hello(cmd)
             else:
                 _LOGGER.warning("Unknown command: %s", op)
         except Exception:  # noqa: BLE001 - one bad command must not kill the link
@@ -411,6 +445,48 @@ class CarThingBridge:
         await self.hass.services.async_call(
             "media_player", service, {ATTR_ENTITY_ID: self.entity_id, **data}, blocking=blocking
         )
+
+    # --- Firmware version -----------------------------------------------------
+
+    @callback
+    def _on_hello(self, cmd: dict) -> None:
+        if self._hello_timer is not None:
+            self._hello_timer.cancel()
+            self._hello_timer = None
+        version = str(cmd.get("fw") or "unknown")
+        self._set_firmware(
+            version[1:] if version.startswith("v") else version,
+            int(cmd.get("proto") or 0),
+            frozenset(cmd.get("features") or ()),
+        )
+
+    @callback
+    def _no_hello(self) -> None:
+        self._hello_timer = None
+        if self._ready and self.firmware_protocol is None:
+            _LOGGER.info("The Car Thing sent no hello: firmware older than protocol 5")
+            self._set_firmware(LEGACY_VERSION, 4, LEGACY_FEATURES)
+
+    @callback
+    def _set_firmware(self, version: str, protocol: int, features: frozenset[str]) -> None:
+        self.firmware_version, self.firmware_protocol, self.features = version, protocol, features
+        _LOGGER.info("Car Thing firmware %s, protocol %d, features %s", version, protocol, sorted(features))
+        issue_id = f"firmware_outdated_{self.entry_id}"
+        if protocol < MIN_FIRMWARE_PROTOCOL:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="firmware_outdated",
+                translation_placeholders={"installed": version, "url": RELEASES_URL},
+                learn_more_url=RELEASES_URL,
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        async_dispatcher_send(self.hass, signal_firmware(self.entry_id))
 
     # --- Library and presets --------------------------------------------------
 
@@ -535,6 +611,8 @@ class CarThingBridge:
             "p": [p["name"] if p else None for p in self._presets],
             "tz": int(dt_util.now().utcoffset().total_seconds()),
             "lib": self._ma_entry_id() is not None,
+            "proto": PROTOCOL,
+            "need": MIN_FIRMWARE_PROTOCOL,
         }
 
     async def _send_state(self) -> None:
@@ -550,6 +628,8 @@ class CarThingBridge:
             self._last_sent = data
 
     async def _send_art(self) -> None:
+        if "art" not in self.features:
+            return
         state = self.hass.states.get(self.entity_id)
         source = state.attributes.get("entity_picture") if state else None
         if source == self._art_source:
