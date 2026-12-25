@@ -58,7 +58,7 @@ on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
 - **Top-right button**: press for the clock, hold for the restart and power-off menu.
 - **Hold the knob for 5 seconds** on the player to forget the pairing.
 
-After 5 minutes paused on the player with no input, the Car Thing switches to the
+After 15 minutes paused on the player with no input, the Car Thing switches to the
 clock, which moves a little every minute to avoid burning in the screen. Any
 input, or playback starting, brings the player back.
 

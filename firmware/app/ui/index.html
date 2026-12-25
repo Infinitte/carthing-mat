@@ -163,7 +163,7 @@
   var PRESET_HOLD_MS = 2000, POWER_HOLD_MS = 1500, FORGET_HOLD_MS = 5000;
   // Burn-in care: after this long paused on the player with no input, show
   // the clock; the clock moves a little every minute.
-  var SCREENSAVER_MS = 5 * 60 * 1000, CLOCK_SHIFT_PX = { x: 60, y: 40 };
+  var SCREENSAVER_MS = 15 * 60 * 1000, CLOCK_SHIFT_PX = { x: 60, y: 40 };
   var lastInput = Date.now(), saver = false;
   var view = { mode: 'unpaired', player: {} };
   // Overlay on top of the paired player: null, 'library', 'clock', 'power', 'forget'.
