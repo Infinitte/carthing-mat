@@ -1,7 +1,8 @@
-name: Build firmware
+name: Build
 
-# Every push to main builds the image and keeps it as a workflow artifact.
-# Pushing a tag like v0.4.0 also publishes it as a GitHub release.
+# Every push to main tests both halves and builds the firmware image, kept as a
+# workflow artifact. Pushing a tag like v0.5.0 also publishes a GitHub release
+# with the firmware zip and the Home Assistant integration.
 on:
   push:
     branches: [main]
@@ -22,13 +23,22 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: app/go.mod
-          cache-dependency-path: app/go.sum
-      - name: go vet and test
-        working-directory: app
+          go-version-file: firmware/app/go.mod
+          cache-dependency-path: firmware/app/go.sum
+      - name: Firmware daemon (go vet and test)
+        working-directory: firmware/app
         run: |
           go vet ./...
           go test -race ./...
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Integration (syntax and JSON)
+        run: |
+          python -m compileall -q custom_components
+          for f in custom_components/carthing_ma/*.json custom_components/carthing_ma/translations/*.json hacs.json; do
+            python -m json.tool "$f" > /dev/null
+          done
 
   build:
     needs: test
@@ -53,24 +63,26 @@ jobs:
           fi
 
       - name: Register qemu for armv7
+        working-directory: firmware
         run: just docker-qemu
 
-      - name: Build image
+      - name: Build firmware image
+        working-directory: firmware
         env:
           IMAGE_VERSION: ${{ steps.version.outputs.image }}
         run: just docker-run
 
-      - name: Checksum
+      - name: Package the integration
         run: |
-          cd output
-          sha256sum *.zip | tee SHA256SUMS
+          mkdir -p dist
+          cp firmware/output/*.zip dist/
+          (cd custom_components/carthing_ma && zip -qr9 ../../dist/carthing_ma.zip . -x '*/__pycache__/*')
+          cd dist && sha256sum *.zip | tee SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         with:
-          name: carthing-ma-firmware-${{ steps.version.outputs.image }}
-          path: |
-            output/*.zip
-            output/SHA256SUMS
+          name: carthing-mat-${{ steps.version.outputs.image }}
+          path: dist/*
           retention-days: 14
           if-no-files-found: error
 
@@ -78,8 +90,6 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            output/*.zip
-            output/SHA256SUMS
+          files: dist/*
           generate_release_notes: true
           fail_on_unmatched_files: true

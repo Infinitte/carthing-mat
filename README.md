@@ -1,42 +1,49 @@
-# mat firmware
+# Music Assistant Thing (mat)
 
-**mat** (Music Assistant Thing) turns a Spotify Car Thing into a Music
-Assistant remote. It needs no internet: it talks Bluetooth to Home Assistant,
-directly or through an ESPHome `bluetooth_proxy`.
+Turns a Spotify Car Thing into a remote for a Music Assistant player. The Car
+Thing needs no internet: it talks Bluetooth to Home Assistant, directly or
+through an ESPHome `bluetooth_proxy`.
 
-You also need the Home Assistant integration:
-[carthing-ma](https://github.com/Infinitte/carthing-ma).
+This repo has both halves, released together:
 
-## Download
+- `firmware/`: the Car Thing firmware, flashed with Terbium.
+- `custom_components/carthing_ma/`: the Home Assistant integration.
 
-Prebuilt zips are on the [Releases](https://github.com/Infinitte/carthing-ma-firmware/releases) page.
+Always use a firmware and an integration from the same release.
 
-## Building
+## Install the integration
 
-Requirements: Docker and [`just`](https://github.com/casey/just).
+With [HACS](https://hacs.xyz): add `https://github.com/Infinitte/carthing-mat`
+as a custom repository of type **Integration**, install **Music Assistant
+Thing**, and restart Home Assistant.
 
-```
-just docker-qemu   # once, on non-arm hosts
-just docker-run
-```
+By hand: copy `custom_components/carthing_ma/` to `/config/custom_components/`
+and restart Home Assistant.
 
-The flashable zip lands in `output/carthing_ma_firmware_<version>.zip`.
+Home Assistant needs a Bluetooth adapter or an ESPHome `bluetooth_proxy` in
+range of the Car Thing. With a proxy, enable active connections.
 
-## Flashing
+## Flash the Car Thing
 
-Open [Terbium](https://terbium.app) in Chrome or Edge, hold buttons 1 + 4 while
-plugging in the Car Thing, choose **Local archive** and select the zip.
+1. Download `carthing_ma_firmware_<version>.zip` from
+   [Releases](https://github.com/Infinitte/carthing-mat/releases).
+2. Open [Terbium](https://terbium.app) in Chrome or Edge.
+3. Hold buttons 1 + 4 while plugging in the Car Thing, choose **Local
+   archive** and select the zip.
 
-## Pairing
+To build the zip yourself, see [firmware/README.md](firmware/README.md).
 
-On first boot the Car Thing shows a pairing screen, and Home Assistant
-discovers it in **Settings > Devices & services**. Press **Add**: both screens
-show the same 6-digit code. Press the knob on the Car Thing, then confirm in
-Home Assistant.
+## Pair
 
-To unpair, hold the knob for 5 seconds on the player screen and choose
-**Forget**, then remove the device in Home Assistant. A factory reset also
-unpairs it.
+1. Turn on the Car Thing. On first boot it shows a pairing screen.
+2. Home Assistant discovers it in **Settings > Devices & services**. Press **Add**.
+3. Both screens show the same 6-digit code. Press the knob on the Car Thing,
+   then submit in Home Assistant.
+4. Choose the Music Assistant player. You can change it later in the
+   integration options.
+
+To pair it again (new Home Assistant, reinstall), hold the knob for 5 seconds
+on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
 
 ## Controls
 
@@ -49,19 +56,18 @@ unpairs it.
 
 ## Security note
 
-SSH is enabled over the USB connection as `root` / `thing`. Change
-`DEFAULT_ROOT_PASSWORD` in `build.sh` before building.
+The firmware enables SSH over the USB connection as `root` / `thing`. Change
+`DEFAULT_ROOT_PASSWORD` in `firmware/build.sh` before building your own image.
 
 ## Credits and license
 
-Based on the [Mira firmware builder](https://github.com/mira-thing/mira-firmware),
-itself derived from [Nocturne](https://github.com/usenocturne/nocturne). See
-`NOTICE` for attribution and for the changes made here.
+Apache 2.0 (`LICENSE`). The firmware is based on the
+[Mira firmware builder](https://github.com/mira-thing/mira-firmware), itself
+derived from [Nocturne](https://github.com/usenocturne/nocturne). See `NOTICE`
+for attribution and for the changes made here.
 
-This builder is **Apache 2.0** (`LICENSE`).
-
-The bundled kernel image (`resources/kernel/boot_custom.dump`) is **GPL-2.0**
-(Linux): it is Mira's patched fork of Thing Labs'/spsgsb
+The bundled kernel image (`firmware/resources/kernel/boot_custom.dump`) is
+**GPL-2.0** (Linux): it is Mira's patched fork of Thing Labs'/spsgsb
 [kernel-common](https://github.com/thinglabsoss), shipped unmodified. Its
 corresponding source is offered by the Mira project; see the
 [Mira firmware README](https://github.com/mira-thing/mira-firmware#license).

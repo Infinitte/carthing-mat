@@ -1,10 +1,13 @@
 version: 2
 updates:
   - package-ecosystem: docker
-    directory: /
+    directory: /firmware
     schedule:
       interval: monthly
-
+  - package-ecosystem: gomod
+    directory: /firmware/app
+    schedule:
+      interval: monthly
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -1,10 +1,13 @@
-mat (Music Assistant Thing) firmware
+Music Assistant Thing (mat): Car Thing firmware and Home Assistant integration
 Copyright 2026 Lorenzo Ortiz
 
-This product is a modified version of the Mira firmware builder.
-Files carried over from it were changed: the Mira app, Spotify daemon,
-voice stack and clock sync were removed, and the build, services, data
-scripts, Bluetooth configuration and boot images were adapted for mat.
+The firmware (firmware/) is a modified version of the Mira firmware builder.
+Files carried over from it were changed: the Mira app, Spotify daemon, voice
+stack and clock sync were removed, and the build, services, data scripts,
+Bluetooth configuration and boot images were adapted for mat.
+
+The Home Assistant integration (custom_components/carthing_ma/) is original
+work under the same Apache License 2.0.
 
 ----------------------------------------------------------------------
 
@@ -19,5 +22,5 @@ by Brandon Saldan, shadow, Dominic Frye and bbaovanc, which was itself based
 on raspi-alpine/builder (https://gitlab.com/raspi-alpine/builder),
 Copyright 2021 Benjamin Böhmke and Duncan Bellamy.
 
-The bundled kernel image (resources/kernel/boot_custom.dump) is licensed
+The bundled kernel image (firmware/resources/kernel/boot_custom.dump) is licensed
 under GPL-2.0, not Apache-2.0; see README.md for source availability.

@@ -1,11 +1,3 @@
-/cache/
-/output/
-
-# build artifacts
-/carthing-ma-armv7
-
-# shared BLE key with Home Assistant, never commit it
-/carthing_ma.key
-
-# asset generators
-/internal/
+__pycache__/
+*.pyc
+.DS_Store

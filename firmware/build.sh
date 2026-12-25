@@ -5,7 +5,7 @@ set -e
 # Image build config
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 # Versioning
-: "${IMAGE_VERSION:="v0.3.0"}"
+: "${IMAGE_VERSION:="v0.4.0"}"
 
 : "${VOID_BUILD:="20250202"}"
 

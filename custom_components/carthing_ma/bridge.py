@@ -1,0 +1,609 @@
+"""Runtime BLE link between a paired Car Thing and a media_player.
+
+Session protocol v4, authenticated with the key agreed during pairing. It must
+match firmware/app/proto.go byte for byte.
+
+  AUTH  (write + notify)
+        HA writes nonce_h (16 random bytes).
+        The Car Thing picks nonce_p (8 bytes), computes
+          Ks  = HMAC-SHA256(K, "carthing-ma/v2/session" || nonce_h || nonce_p)
+          tag = HMAC-SHA256(Ks, "P")[:8]
+        and notifies nonce_p || tag. HA checks tag and both now share Ks.
+  Then both sides exchange framed messages (pairing.frame): HA writes them to
+  STATE, the Car Thing notifies them on CMD. Each message is
+        seq(4, big endian) || body || HMAC(Ks, dir || seq || body)[:16]
+  with dir "S" for HA -> Car Thing and "C" for Car Thing -> HA. seq starts at 1
+  per session in each direction and must always increase.
+  HA -> Car Thing body: kind(1) || content (KIND_*).
+  Car Thing -> HA body: a JSON command such as {"op": "next"}.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import io
+import json
+import logging
+import os
+import struct
+import time
+from datetime import timedelta
+from typing import Any
+
+from bleak import BleakClient
+from bleak.exc import BleakError
+from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
+
+from homeassistant.components import bluetooth
+from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import AUTH_UUID, CMD_UUID, DOMAIN, MAX_ATTRIBUTE, MAX_CHUNK, STATE_UUID
+from .pairing import Reassembler, frame
+
+_LOGGER = logging.getLogger(__package__)
+
+SESSION_LABEL = b"carthing-ma/v2/session"
+AUTH_TIMEOUT = 5
+RETRY_AFTER_FAILURE = 30
+# HA only reports an advertisement when its data changes, so a Car Thing that
+# always advertises the same thing never fires the callback again. This
+# periodic poll retries on its own.
+POLL_INTERVAL = timedelta(seconds=15)
+
+KIND_STATE = 0x01
+KIND_LIST = 0x02
+KIND_ART = 0x03
+
+PAGE_SIZE = 20
+ART_SIZE = 240  # pixels; BLE is slow, keep the JPEG small
+ART_QUALITY = 70
+PRESETS = 4
+STORE_VERSION = 1
+MA_DOMAIN = "music_assistant"
+
+SIMPLE_COMMANDS = {
+    "play_pause": "media_play_pause",
+    "next": "media_next_track",
+    "previous": "media_previous_track",
+    "volume_up": "volume_up",
+    "volume_down": "volume_down",
+}
+
+
+def _mac(key: bytes, *parts: bytes) -> bytes:
+    return hmac.new(key, b"".join(parts), hashlib.sha256).digest()
+
+
+def _small_jpeg(data: bytes) -> bytes:
+    """Resize album art for the Car Thing. Runs in the executor."""
+    from PIL import Image  # Pillow ships with Home Assistant
+
+    with Image.open(io.BytesIO(data)) as img:
+        img = img.convert("RGB")
+        img.thumbnail((ART_SIZE, ART_SIZE))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=ART_QUALITY, optimize=True)
+        return out.getvalue()
+
+
+class CarThingBridge:
+    """Keeps the authenticated BLE link and translates commands and state."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry_id: str, address: str, key: bytes, entity_id: str
+    ) -> None:
+        self.hass = hass
+        self.address = address
+        self.entity_id = entity_id
+        self._key = key
+        self._store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry_id}")
+        self._presets: list[dict | None] = [None] * PRESETS
+        self._client: BleakClient | None = None
+        self._session: bytes | None = None
+        self._rx_seq = 0
+        self._tx_seq = 0
+        self._rx = Reassembler()
+        self._auth_reply: asyncio.Future[bytes] | None = None
+        self._retry_at: dict[str, float] = {}
+        self._connect_lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
+        self._last_sent: bytes | None = None
+        self._unsubs: list = []
+        # Playlists the Car Thing has seen, by the small id it uses for them.
+        self._items: dict[int, dict] = {}
+        self._ids: dict[str, int] = {}
+        self._last_played: dict | None = None
+        # Playlist now playing, when it was started from the Car Thing. HA and
+        # Music Assistant do not expose which playlist a queue came from, so
+        # anything started elsewhere shows no name.
+        self._now_playing_list: dict | None = None
+        self._art_source: str | None = None
+        self._art_id = 0  # id of the art the Car Thing has, 0 = none
+        self._art_counter = 0
+
+    async def async_start(self) -> None:
+        stored = await self._store.async_load() or {}
+        presets = stored.get("presets") or []
+        self._presets = (list(presets) + [None] * PRESETS)[:PRESETS]
+        self.start()
+
+    def start(self) -> None:
+        self._unsubs.append(
+            bluetooth.async_register_callback(
+                self.hass,
+                self._on_advertisement,
+                bluetooth.BluetoothCallbackMatcher(
+                    address=self.address, connectable=True
+                ),
+                bluetooth.BluetoothScanningMode.ACTIVE,
+            )
+        )
+        self._unsubs.append(
+            async_track_state_change_event(
+                self.hass, [self.entity_id], self._on_state_change
+            )
+        )
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._poll, POLL_INTERVAL, name=f"{DOMAIN}_poll"
+            )
+        )
+        _LOGGER.info("Waiting for the Car Thing %s", self.address)
+        self._poll()
+
+    async def async_stop(self, _event: Event | None = None) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        if self._client is not None:
+            await self._client.disconnect()
+            self._client = None
+
+    @property
+    def _ready(self) -> bool:
+        return (
+            self._client is not None
+            and self._client.is_connected
+            and self._session is not None
+        )
+
+    # --- Connection and authentication --------------------------------------
+
+    @callback
+    def _on_advertisement(
+        self,
+        service_info: bluetooth.BluetoothServiceInfoBleak,
+        _change: bluetooth.BluetoothChange,
+    ) -> None:
+        self._try(service_info.address, "advertisement")
+
+    @callback
+    def _poll(self, _now=None) -> None:
+        if self._ready or self._connect_lock.locked():
+            return
+        if bluetooth.async_address_present(self.hass, self.address, connectable=True):
+            self._try(self.address, "poll")
+        else:
+            _LOGGER.debug("Poll: %s not seen by any connectable adapter", self.address)
+
+    @callback
+    def _try(self, address: str, origin: str) -> None:
+        if self._ready or self._connect_lock.locked():
+            return
+        if time.monotonic() < self._retry_at.get(address, 0):
+            return
+        _LOGGER.debug("Trying to connect to %s (%s)", address, origin)
+        self.hass.async_create_background_task(
+            self._connect(address), f"{DOMAIN}_connect"
+        )
+
+    def _back_off(self, address: str) -> None:
+        self._retry_at[address] = time.monotonic() + RETRY_AFTER_FAILURE
+
+    async def _connect(self, address: str) -> None:
+        async with self._connect_lock:
+            if self._ready:
+                return
+            device = bluetooth.async_ble_device_from_address(
+                self.hass, address, connectable=True
+            )
+            if device is None:
+                _LOGGER.debug("%s is not reachable through any connectable adapter", address)
+                self._back_off(address)
+                return
+            source = getattr(device, "details", {})
+            if isinstance(source, dict):
+                source = source.get("source", "?")
+            try:
+                client = await establish_connection(
+                    BleakClientWithServiceCache,
+                    device,
+                    "Car Thing",
+                    disconnected_callback=self._on_disconnect,
+                    max_attempts=3,
+                )
+            except (BleakError, TimeoutError) as err:
+                _LOGGER.warning("Could not connect to %s: %s", address, err)
+                self._back_off(address)
+                return
+            try:
+                if any(
+                    client.services.get_characteristic(uuid) is None
+                    for uuid in (CMD_UUID, STATE_UUID, AUTH_UUID)
+                ):
+                    self._log_services(client, address, source)
+                    # It may be a stale cached service table: clear it so the
+                    # next attempt discovers it again.
+                    await client.clear_cache()
+                    await client.disconnect()
+                    return
+                self._session = None
+                self._client = client
+                await client.start_notify(AUTH_UUID, self._on_auth)
+                await client.start_notify(CMD_UUID, self._on_command)
+                session = await self._authenticate(client)
+            except (BleakError, TimeoutError) as err:
+                self._client = None
+                if isinstance(err, BleakError):
+                    # A GATT error here (such as "Write not permitted") usually
+                    # means the cached handles are stale: BlueZ on the Car Thing
+                    # can number the service differently after a reboot or a
+                    # daemon restart. Rediscover on the next attempt.
+                    _LOGGER.warning(
+                        "Failed setting up %s: %s. Clearing the cached services and retrying",
+                        address,
+                        err,
+                    )
+                    try:
+                        await client.clear_cache()
+                    except BleakError:
+                        pass
+                    await client.disconnect()
+                    return
+                _LOGGER.warning("Failed setting up %s: %s", address, err)
+                await client.disconnect()
+                self._back_off(address)
+                return
+            if session is None:
+                _LOGGER.warning(
+                    "%s (via %s) failed authentication: either it is not your Car "
+                    "Thing or it was unpaired. Retrying in %d s",
+                    address,
+                    source,
+                    RETRY_AFTER_FAILURE,
+                )
+                self._client = None
+                await client.disconnect()
+                self._back_off(address)
+                return
+            self._session = session
+            self._rx_seq = 0
+            self._tx_seq = 0
+            self._rx = Reassembler()
+            self._last_sent = None
+            # A new session means a restarted Car Thing may have lost the art.
+            self._art_source = None
+            self._art_id = 0
+            self._retry_at.pop(address, None)
+            _LOGGER.info(
+                "Connected and authenticated with the Car Thing %s via %s (MTU %s)",
+                address,
+                source,
+                client.mtu_size,
+            )
+        await self._refresh()
+
+    async def _authenticate(self, client: BleakClient) -> bytes | None:
+        nonce_h = os.urandom(16)
+        self._auth_reply = self.hass.loop.create_future()
+        try:
+            await client.write_gatt_char(AUTH_UUID, nonce_h, response=True)
+            reply = await asyncio.wait_for(self._auth_reply, AUTH_TIMEOUT)
+        finally:
+            self._auth_reply = None
+        if len(reply) != 16:
+            return None
+        nonce_p, tag = reply[:8], reply[8:]
+        session = _mac(self._key, SESSION_LABEL, nonce_h, nonce_p)
+        if not hmac.compare_digest(_mac(session, b"P")[:8], tag):
+            return None
+        return session
+
+    @callback
+    def _on_auth(self, _sender, data: bytearray) -> None:
+        if self._auth_reply is not None and not self._auth_reply.done():
+            self._auth_reply.set_result(bytes(data))
+
+    @staticmethod
+    def _log_services(client: BleakClient, address: str, source: str) -> None:
+        lines = []
+        for service in client.services:
+            chars = ", ".join(
+                f"{c.uuid}[{'/'.join(c.properties)}]" for c in service.characteristics
+            )
+            lines.append(f"  {service.uuid}: {chars or '(no characteristics)'}")
+        _LOGGER.warning(
+            "%s (via %s) does not expose all characteristics. Services seen:\n%s",
+            address,
+            source,
+            "\n".join(lines) or "  (none)",
+        )
+
+    @callback
+    def _on_disconnect(self, client: BleakClient) -> None:
+        # bleak-retry-connector also calls this on every failed attempt, and an
+        # old client can report late: only the current session's client counts.
+        if client is not self._client:
+            return
+        if self._session is not None:
+            _LOGGER.info("Car Thing disconnected; will retry on the next poll")
+        self._client = None
+        self._session = None
+
+    # --- Commands Car Thing -> HA -------------------------------------------
+
+    def _open(self, chunk: bytes) -> bytes | None:
+        """Verify one framed message from the Car Thing; None until complete."""
+        msg = self._rx.add(chunk)
+        session = self._session
+        if msg is None or session is None:
+            return None
+        if len(msg) < 4 + 1 + 16:
+            _LOGGER.debug("Command dropped (size %d)", len(msg))
+            return None
+        seq_raw, body, tag = msg[:4], msg[4:-16], msg[-16:]
+        if not hmac.compare_digest(_mac(session, b"C", seq_raw, body)[:16], tag):
+            _LOGGER.warning("Command with bad signature dropped")
+            return None
+        (seq,) = struct.unpack(">I", seq_raw)
+        if seq <= self._rx_seq:
+            _LOGGER.warning("Replayed command dropped (seq %d)", seq)
+            return None
+        self._rx_seq = seq
+        return body
+
+    @callback
+    def _on_command(self, _sender, data: bytearray) -> None:
+        body = self._open(bytes(data))
+        if body is None:
+            return
+        try:
+            cmd = json.loads(body)
+            op = cmd["op"]
+        except (ValueError, KeyError, TypeError):
+            _LOGGER.warning("Unreadable command: %r", body)
+            return
+        # Volume and transport go to debug: the knob sends many of them.
+        level = logging.DEBUG if op in SIMPLE_COMMANDS or op == "volume_set" else logging.INFO
+        _LOGGER.log(level, "Command from the Car Thing: %s", cmd)
+        self.hass.async_create_background_task(self._run(op, cmd), f"{DOMAIN}_command")
+
+    async def _run(self, op: str, cmd: dict) -> None:
+        try:
+            if op in SIMPLE_COMMANDS:
+                await self._player_call(SIMPLE_COMMANDS[op])
+            elif op == "volume_set":
+                await self._player_call("volume_set", volume_level=min(int(cmd["v"]), 100) / 100)
+            elif op == "list":
+                await self._send_list(int(cmd.get("offset", 0)))
+            elif op == "play":
+                await self._play(self._items.get(int(cmd["id"])), f"list item {cmd['id']}")
+            elif op == "preset_play":
+                await self._play(self._preset(cmd), f"preset {cmd['n']}")
+            elif op == "preset_save":
+                await self._save_preset(cmd)
+            else:
+                _LOGGER.warning("Unknown command: %s", op)
+        except Exception:  # noqa: BLE001 - one bad command must not kill the link
+            _LOGGER.exception("Command %s failed", op)
+
+    async def _player_call(self, service: str, blocking: bool = False, **data: Any) -> None:
+        await self.hass.services.async_call(
+            "media_player", service, {ATTR_ENTITY_ID: self.entity_id, **data}, blocking=blocking
+        )
+
+    # --- Library and presets --------------------------------------------------
+
+    def _ma_entry_id(self) -> str | None:
+        """Music Assistant config entry that owns our player, if any."""
+        entity = er.async_get(self.hass).async_get(self.entity_id)
+        if entity is None or entity.config_entry_id is None:
+            return None
+        entry = self.hass.config_entries.async_get_entry(entity.config_entry_id)
+        if entry is None or entry.domain != MA_DOMAIN:
+            return None
+        return entry.entry_id
+
+    def _item_id(self, item: dict) -> int:
+        uri = item["uri"]
+        if uri not in self._ids:
+            self._ids[uri] = len(self._ids) + 1
+        item_id = self._ids[uri]
+        self._items[item_id] = item
+        return item_id
+
+    async def _send_list(self, offset: int) -> None:
+        entry_id = self._ma_entry_id()
+        items: list[dict] = []
+        more = False
+        if entry_id is not None:
+            response = await self.hass.services.async_call(
+                MA_DOMAIN,
+                "get_library",
+                {
+                    "config_entry_id": entry_id,
+                    "media_type": "playlist",
+                    "limit": PAGE_SIZE + 1,
+                    "offset": offset,
+                    "order_by": "name",
+                },
+                blocking=True,
+                return_response=True,
+            )
+            found = (response or {}).get("items") or []
+            more = len(found) > PAGE_SIZE
+            items = [
+                {"uri": i["uri"], "media_type": i.get("media_type", "playlist"), "name": i["name"]}
+                for i in found[:PAGE_SIZE]
+                if i.get("uri") and i.get("name")
+            ]
+        payload = {
+            "kind": "playlist",
+            "offset": offset,
+            "more": more,
+            "items": [{"id": self._item_id(i), "n": i["name"]} for i in items],
+        }
+        await self._send(KIND_LIST, json.dumps(payload, ensure_ascii=False).encode())
+
+    async def _play(self, item: dict | None, what: str) -> None:
+        if item is None:
+            _LOGGER.warning("Nothing to play for %s", what)
+            return
+        _LOGGER.info("Playing %s (%s) on %s", item["name"], item["uri"], self.entity_id)
+        # Blocking, so a failure raises here and gets logged by _run.
+        if self._ma_entry_id() is not None:
+            await self.hass.services.async_call(
+                MA_DOMAIN,
+                "play_media",
+                {ATTR_ENTITY_ID: self.entity_id, "media_id": item["uri"], "media_type": item["media_type"]},
+                blocking=True,
+            )
+        else:
+            await self._player_call(
+                "play_media",
+                blocking=True,
+                media_content_id=item["uri"],
+                media_content_type=item["media_type"],
+            )
+        self._last_played = item
+        self._now_playing_list = item
+        await self._send_state()
+
+    def _preset(self, cmd: dict) -> dict | None:
+        n = int(cmd["n"])
+        return self._presets[n - 1] if 1 <= n <= PRESETS else None
+
+    async def _save_preset(self, cmd: dict) -> None:
+        n = int(cmd["n"])
+        if not 1 <= n <= PRESETS:
+            return
+        item = self._items.get(int(cmd["id"])) if "id" in cmd else self._last_played
+        if item is None:
+            _LOGGER.debug("Preset %d not saved: nothing to save", n)
+            return
+        self._presets[n - 1] = dict(item)
+        await self._store.async_save({"presets": self._presets})
+        _LOGGER.info("Preset %d = %s", n, item["name"])
+        await self._send_state()
+
+    # --- State HA -> Car Thing ----------------------------------------------
+
+    @callback
+    def _on_state_change(self, event: Event) -> None:
+        new = event.data.get("new_state")
+        if new is None or new.state in ("idle", "off", "standby", "unavailable", "unknown"):
+            # The queue ended or the player stopped: the playlist is over.
+            self._now_playing_list = None
+        if self._ready:
+            self.hass.async_create_background_task(self._refresh(), f"{DOMAIN}_refresh")
+
+    async def _refresh(self) -> None:
+        await self._send_state()
+        await self._send_art()
+
+    def _state_payload(self) -> dict:
+        state = self.hass.states.get(self.entity_id)
+        attrs = state.attributes if state else {}
+        return {
+            "s": state.state if state else "unavailable",
+            "t": attrs.get("media_title") or "",
+            "a": attrs.get("media_artist") or "",
+            "al": attrs.get("media_album_name") or "",
+            "pl": self._now_playing_list["name"] if self._now_playing_list else "",
+            "v": round(attrs.get("volume_level") or 0, 2),
+            "art": self._art_id,
+            "p": [p["name"] if p else None for p in self._presets],
+            "tz": int(dt_util.now().utcoffset().total_seconds()),
+            "lib": self._ma_entry_id() is not None,
+        }
+
+    async def _send_state(self) -> None:
+        payload = self._state_payload()
+        data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        # Position updates fire events without changing what we send.
+        if data == self._last_sent:
+            return
+        # The clock goes in every message but does not count as a change.
+        payload["now"] = int(time.time())
+        sent = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        if await self._send(KIND_STATE, sent):
+            self._last_sent = data
+
+    async def _send_art(self) -> None:
+        state = self.hass.states.get(self.entity_id)
+        source = state.attributes.get("entity_picture") if state else None
+        if source == self._art_source:
+            return
+        self._art_source = source
+        if not source:
+            self._art_id = 0
+            await self._send_state()
+            return
+        # Hide the previous album's art while the new one travels.
+        self._art_id = 0
+        await self._send_state()
+        jpeg = await self._fetch_art()
+        if jpeg is None or self._art_source != source:
+            return
+        self._art_counter += 1
+        if await self._send(KIND_ART, struct.pack(">I", self._art_counter) + jpeg):
+            self._art_id = self._art_counter
+            await self._send_state()
+
+    async def _fetch_art(self) -> bytes | None:
+        from homeassistant.components.media_player.const import DATA_COMPONENT
+
+        component = self.hass.data.get(DATA_COMPONENT)
+        entity = component.get_entity(self.entity_id) if component else None
+        if entity is None:
+            return None
+        try:
+            data, _content_type = await entity.async_get_media_image()
+            if not data:
+                return None
+            return await self.hass.async_add_executor_job(_small_jpeg, data)
+        except Exception:  # noqa: BLE001 - art is optional
+            _LOGGER.debug("Could not get album art", exc_info=True)
+            return None
+
+    async def _send(self, kind: int, content: bytes) -> bool:
+        """Seal, frame and write one message to the Car Thing."""
+        async with self._write_lock:
+            client, session = self._client, self._session
+            if client is None or session is None or not client.is_connected:
+                return False
+            self._tx_seq += 1
+            seq = struct.pack(">I", self._tx_seq)
+            body = bytes([kind]) + content
+            message = seq + body + _mac(session, b"S", seq, body)[:16]
+            # One write carries at most MTU - 3 bytes, and an attribute value
+            # can never exceed 512 bytes (BlueZ answers "Invalid attribute
+            # length"), even when the MTU is 517.
+            size = min(MAX_ATTRIBUTE, max(MAX_CHUNK, (client.mtu_size or 23) - 3))
+            try:
+                for chunk in frame(message, size):
+                    await client.write_gatt_char(STATE_UUID, chunk, response=True)
+            except (BleakError, TimeoutError) as err:
+                _LOGGER.warning("Failed sending to the Car Thing: %s", err)
+                return False
+            return True

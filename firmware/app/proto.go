@@ -1,7 +1,7 @@
 package main
 
 // carthing-ma session protocol v4, Car Thing side. It must match byte for byte
-// custom_components/carthing_ma/bridge.py in the carthing-ma repo.
+// custom_components/carthing_ma/bridge.py at the root of this repo.
 //
 //	AUTH  HA writes nonce_h(16). We reply nonce_p(8) || tag(8), with
 //	      Ks  = HMAC-SHA256(K, "carthing-ma/v2/session" || nonce_h || nonce_p)

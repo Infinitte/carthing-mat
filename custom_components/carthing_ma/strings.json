@@ -1,0 +1,43 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Choose the Car Thing to pair.",
+        "data": { "address": "Car Thing" }
+      },
+      "confirm": {
+        "description": "Pair {name}? Keep the Car Thing close: it will show a 6-digit code."
+      },
+      "code": {
+        "title": "Compare the codes",
+        "description": "The Car Thing should show **{code}**.\n\nIf it matches, press the knob on the Car Thing (or tap Confirm on its screen), then submit here. If it does not match, close this dialog."
+      },
+      "retry": {
+        "description": "Submit to start a new attempt. The Car Thing will show a new code."
+      },
+      "player": {
+        "description": "Choose the Music Assistant player this Car Thing controls.",
+        "data": { "media_player": "Player" }
+      }
+    },
+    "error": {
+      "pairing_failed": "Could not start pairing with the Car Thing. Check that it is close and on the pairing screen.",
+      "confirm_failed": "The Car Thing did not confirm. Make sure you pressed the knob within a minute and that both codes matched."
+    },
+    "abort": {
+      "already_configured": "This Car Thing is already set up.",
+      "already_paired": "This Car Thing is paired with another Home Assistant. On the Car Thing, hold the knob for 5 seconds and choose Forget, then try again.",
+      "not_in_range": "No Bluetooth adapter can reach the Car Thing right now.",
+      "no_devices_found": "No Car Thing found. Check that it is on and showing the pairing screen."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "Choose the Music Assistant player this Car Thing controls.",
+        "data": { "media_player": "Player" }
+      }
+    }
+  }
+}

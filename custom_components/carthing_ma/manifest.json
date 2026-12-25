@@ -1,0 +1,23 @@
+{
+  "domain": "carthing_ma",
+  "name": "Music Assistant Thing",
+  "bluetooth": [
+    {
+      "service_uuid": "4d410000-6d61-4000-8000-000000000001",
+      "connectable": true
+    }
+  ],
+  "codeowners": [
+    "@Infinitte"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth"
+  ],
+  "documentation": "https://github.com/Infinitte/carthing-mat",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Infinitte/carthing-mat/issues",
+  "requirements": [],
+  "version": "0.4.0"
+}
