@@ -1,5 +1,7 @@
 # Music Assistant Thing (mat)
 
+![mat on a Car Thing](docs/mockup.png)
+
 Turns a Spotify Car Thing into a remote for a Music Assistant player. The Car
 Thing needs no internet: it talks Bluetooth to Home Assistant, directly or
 through an ESPHome `bluetooth_proxy`.
@@ -10,6 +12,8 @@ This repo has both halves, released together:
 - `custom_components/carthing_ma/`: the Home Assistant integration.
 
 Always use a firmware and an integration from the same release.
+
+![Playlists, clock and pairing screens](docs/screens.png)
 
 ## Install the integration
 
@@ -71,6 +75,9 @@ The bundled kernel image (`firmware/resources/kernel/boot_custom.dump`) is
 [kernel-common](https://github.com/thinglabsoss), shipped unmodified. Its
 corresponding source is offered by the Mira project; see the
 [Mira firmware README](https://github.com/mira-thing/mira-firmware#license).
+
+Emoji use [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (SIL Open Font
+License 1.1), downloaded at build time; its licence ships next to the font.
 
 "Spotify" and "Car Thing" are trademarks of Spotify AB. This software is not
 affiliated with or endorsed by Spotify AB, Mira or Music Assistant.

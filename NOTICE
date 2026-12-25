@@ -9,6 +9,9 @@ Bluetooth configuration and boot images were adapted for mat.
 The Home Assistant integration (custom_components/carthing_ma/) is original
 work under the same Apache License 2.0.
 
+The firmware image includes Noto Color Emoji (https://github.com/googlefonts/noto-emoji),
+licensed under the SIL Open Font License 1.1, with its licence alongside the font.
+
 ----------------------------------------------------------------------
 
 Mira Firmware
