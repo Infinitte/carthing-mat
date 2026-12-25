@@ -23,6 +23,10 @@ curl -fL -o "$FONT_DIR"/LICENSE "$EMOJI_BASE/LICENSE"
 
 # Bitmap fonts are often rejected by fontconfig (70-no-bitmaps.conf);
 # acceptfont wins over rejectfont, so this keeps the emoji font usable.
+# Do NOT add it to sans-serif or to the UI's font-family: it also has glyphs
+# for space and digits (keycap emoji), and Chromium would then use it for
+# them. Chromium falls back to it on its own for characters that Bitstream
+# Vera lacks, which is only the emoji.
 mkdir -p "$ROOTFS_PATH"/etc/fonts/conf.d
 cat > "$ROOTFS_PATH"/etc/fonts/conf.d/05-carthing-emoji.conf << 'EOF'
 <?xml version="1.0"?>
@@ -34,9 +38,5 @@ cat > "$ROOTFS_PATH"/etc/fonts/conf.d/05-carthing-emoji.conf << 'EOF'
       <pattern><patelt name="family"><string>Noto Color Emoji</string></patelt></pattern>
     </acceptfont>
   </selectfont>
-  <alias>
-    <family>sans-serif</family>
-    <prefer><family>Bitstream Vera Sans</family><family>Noto Color Emoji</family></prefer>
-  </alias>
 </fontconfig>
 EOF
