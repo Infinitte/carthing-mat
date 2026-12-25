@@ -1,0 +1,122 @@
+name: Release
+
+# A v* tag publishes a release with both halves. Only what changed since the
+# previous tag is rebuilt; the other half is copied from the previous release
+# with its original file name, so the name still matches its version.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      firmware: ${{ steps.plan.outputs.firmware }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          firmware=true
+          if [ -n "$previous" ] && git diff --quiet "$previous" "$GITHUB_REF_NAME" -- firmware/; then
+            # Unchanged: reuse it, if the previous release really has it.
+            if gh release view "$previous" --json assets --jq '.assets[].name' | grep -q '^carthing_ma_firmware_.*\.zip$'; then
+              firmware=false
+            fi
+          fi
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "firmware=$firmware" >> "$GITHUB_OUTPUT"
+          echo "Previous tag: ${previous:-none}. Rebuild firmware: $firmware" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: firmware/app/go.mod
+          cache-dependency-path: firmware/app/go.sum
+      - name: Firmware daemon
+        working-directory: firmware/app
+        run: |
+          go vet ./...
+          go test -race ./...
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Integration
+        run: |
+          python -m compileall -q custom_components
+          for f in custom_components/carthing_ma/*.json custom_components/carthing_ma/translations/*.json hacs.json; do
+            python -m json.tool "$f" > /dev/null
+          done
+
+  firmware:
+    needs: [plan, test]
+    if: needs.plan.outputs.firmware == 'true'
+    uses: ./.github/workflows/build-firmware.yml
+    with:
+      version: ${{ github.ref_name }}
+      artifact: firmware
+
+  release:
+    needs: [plan, test, firmware]
+    # Runs whether the firmware job ran or was skipped, but not if anything failed.
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Firmware (new build)
+        if: needs.plan.outputs.firmware == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: firmware
+          path: dist
+
+      - name: Firmware (copied from ${{ needs.plan.outputs.previous }})
+        if: needs.plan.outputs.firmware != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ needs.plan.outputs.previous }}" --pattern 'carthing_ma_firmware_*.zip' --dir dist
+
+      - name: Integration
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 - "$version" <<'EOF'
+          import json, sys
+          path = "custom_components/carthing_ma/manifest.json"
+          manifest = json.load(open(path))
+          manifest["version"] = sys.argv[1]
+          json.dump(manifest, open(path, "w"), indent=2)
+          EOF
+          (cd custom_components/carthing_ma && zip -qr9 ../../dist/carthing_ma.zip . -x '*/__pycache__/*')
+
+      - name: Checksums and notes
+        run: |
+          cd dist
+          sha256sum *.zip | tee SHA256SUMS
+          fw=$(ls carthing_ma_firmware_*.zip)
+          if [ "${{ needs.plan.outputs.firmware }}" = "true" ]; then
+            echo "Firmware: \`$fw\`, built for this release." > ../notes.md
+          else
+            echo "Firmware: \`$fw\`, unchanged since ${{ needs.plan.outputs.previous }}." > ../notes.md
+          fi
+          echo "Home Assistant integration: \`carthing_ma.zip\` (version ${GITHUB_REF_NAME#v}), also installable with HACS." >> ../notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: notes.md
+          generate_release_notes: true
+          fail_on_unmatched_files: true

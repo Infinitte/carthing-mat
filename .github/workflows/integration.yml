@@ -1,0 +1,28 @@
+name: Integration
+
+# Checks the Home Assistant integration when it changes.
+on:
+  push:
+    branches: [main]
+    paths: ["custom_components/**", "hacs.json", ".github/workflows/integration.yml"]
+  pull_request:
+    paths: ["custom_components/**", "hacs.json", ".github/workflows/integration.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Syntax and JSON
+        run: |
+          python -m compileall -q custom_components
+          for f in custom_components/carthing_ma/*.json custom_components/carthing_ma/translations/*.json hacs.json; do
+            python -m json.tool "$f" > /dev/null
+          done

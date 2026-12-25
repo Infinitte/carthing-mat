@@ -1,0 +1,42 @@
+name: Firmware
+
+# Tests the firmware daemon when firmware/ changes. Run it by hand from the
+# Actions tab with "build image" ticked to get a test image without a release.
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/**", ".github/workflows/firmware.yml", ".github/workflows/build-firmware.yml"]
+  pull_request:
+    paths: ["firmware/**", ".github/workflows/firmware.yml", ".github/workflows/build-firmware.yml"]
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Also build the firmware image
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: firmware/app/go.mod
+          cache-dependency-path: firmware/app/go.sum
+      - name: go vet and test
+        working-directory: firmware/app
+        run: |
+          go vet ./...
+          go test -race ./...
+
+  image:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && inputs.image
+    uses: ./.github/workflows/build-firmware.yml
+    with:
+      version: dev-${{ github.sha }}
+      artifact: carthing-mat-firmware-dev
