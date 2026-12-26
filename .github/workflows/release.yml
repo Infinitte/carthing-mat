@@ -76,6 +76,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the notes list the commits since the previous tag
 
       - name: Firmware (new build)
         if: needs.plan.outputs.firmware == 'true'
@@ -102,21 +104,18 @@ jobs:
           EOF
           (cd custom_components/carthing_ma && zip -qr9 ../../dist/carthing_ma.zip . -x '*/__pycache__/*')
 
-      - name: Checksums and notes
-        run: |
-          cd dist
-          sha256sum *.zip | tee SHA256SUMS
-          fw=$(ls carthing_ma_firmware_*.zip)
-          if [ "${{ needs.plan.outputs.firmware }}" = "true" ]; then
-            echo "Firmware: \`$fw\`, built for this release." > ../notes.md
-          else
-            echo "Firmware: \`$fw\`, unchanged since ${{ needs.plan.outputs.previous }}." > ../notes.md
-          fi
-          echo "Home Assistant integration: \`carthing_ma.zip\` (version ${GITHUB_REF_NAME#v}), also installable with HACS." >> ../notes.md
+      - name: Checksums
+        run: cd dist && sha256sum *.zip | tee SHA256SUMS
+
+      # One line per commit since the previous tag, grouped by what it touches.
+      - name: Release notes
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          FIRMWARE_BUILT: ${{ needs.plan.outputs.firmware }}
+        run: scripts/release-notes.sh "$PREVIOUS" "$GITHUB_REF_NAME" "$FIRMWARE_BUILT" > notes.md && cat notes.md
 
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           body_path: notes.md
-          generate_release_notes: true
           fail_on_unmatched_files: true
