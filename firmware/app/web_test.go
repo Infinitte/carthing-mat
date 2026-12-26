@@ -219,13 +219,16 @@ func (fakeSystem) Reboot() error   { return nil }
 func (fakeSystem) PowerOff() error { return nil }
 
 func TestCommandValidation(t *testing.T) {
-	five, big := 5, 200
+	five, big, one := 5, 200, 1
 	cases := []struct {
 		cmd Command
 		ok  bool
 	}{
 		{Command{Op: "next"}, true},
 		{Command{Op: "shuffle"}, true},
+		{Command{Op: "player", Dir: &one}, true},
+		{Command{Op: "player", Dir: &five}, false},
+		{Command{Op: "player"}, false},
 		{Command{Op: "next", N: &five}, true}, // extra fields are dropped
 		{Command{Op: "preset_save", N: &five}, false},
 		{Command{Op: "volume_set", V: &big}, false},

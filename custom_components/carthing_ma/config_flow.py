@@ -20,6 +20,7 @@ from .const import (
     CONF_ADDRESS,
     CONF_KEY,
     CONF_MEDIA_PLAYER,
+    CONF_MEDIA_PLAYERS,
     DOMAIN,
     MAX_CHUNK,
     PAIR_UUID,
@@ -33,8 +34,13 @@ REPLY_TIMEOUT = 10
 # The user has to read the code and press the knob on the Car Thing.
 CONFIRM_TIMEOUT = 60
 
+# One or more players; on the Car Thing a sideways swipe switches between them.
 PLAYER_SCHEMA = vol.Schema(
-    {vol.Required(CONF_MEDIA_PLAYER): EntitySelector(EntitySelectorConfig(domain="media_player"))}
+    {
+        vol.Required(CONF_MEDIA_PLAYERS): EntitySelector(
+            EntitySelectorConfig(domain="media_player", multiple=True)
+        )
+    }
 )
 
 
@@ -192,13 +198,17 @@ class CarThingConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self.async_step_pair()
 
     async def async_step_player(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is None:
-            return self.async_show_form(step_id="player", data_schema=PLAYER_SCHEMA)
+        if user_input is None or not user_input.get(CONF_MEDIA_PLAYERS):
+            return self.async_show_form(
+                step_id="player",
+                data_schema=PLAYER_SCHEMA,
+                errors={"base": "no_player"} if user_input is not None else {},
+            )
         assert self._key is not None
         return self.async_create_entry(
             title=self._name,
             data={CONF_ADDRESS: self._address, CONF_KEY: self._key.hex()},
-            options={CONF_MEDIA_PLAYER: user_input[CONF_MEDIA_PLAYER]},
+            options={CONF_MEDIA_PLAYERS: user_input[CONF_MEDIA_PLAYERS]},
         )
 
     async def _close_link(self) -> None:
@@ -220,12 +230,17 @@ class CarThingConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class CarThingOptionsFlow(OptionsFlow):
-    """Change the media_player the Car Thing controls."""
+    """Change the players the Car Thing controls."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is not None:
-            return self.async_create_entry(data=user_input)
+        if user_input is not None and user_input.get(CONF_MEDIA_PLAYERS):
+            # Store only the new key: the single-player one is from before 0.6.
+            return self.async_create_entry(data={CONF_MEDIA_PLAYERS: user_input[CONF_MEDIA_PLAYERS]})
+        current = self.config_entry.options.get(CONF_MEDIA_PLAYERS) or [
+            self.config_entry.options[CONF_MEDIA_PLAYER]
+        ]
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(PLAYER_SCHEMA, self.config_entry.options),
+            data_schema=self.add_suggested_values_to_schema(PLAYER_SCHEMA, {CONF_MEDIA_PLAYERS: current}),
+            errors={"base": "no_player"} if user_input is not None else {},
         )

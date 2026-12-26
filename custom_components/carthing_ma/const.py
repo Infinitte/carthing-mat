@@ -4,7 +4,8 @@ DOMAIN = "carthing_ma"
 
 CONF_ADDRESS = "address"
 CONF_KEY = "key"
-CONF_MEDIA_PLAYER = "media_player"
+CONF_MEDIA_PLAYER = "media_player"  # before 0.6: a single player
+CONF_MEDIA_PLAYERS = "media_players"
 
 SERVICE_UUID = "4d410000-6d61-4000-8000-000000000001"
 CMD_UUID = "4d410001-6d61-4000-8000-000000000001"

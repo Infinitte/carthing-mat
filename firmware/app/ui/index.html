@@ -34,6 +34,14 @@
   #presets div.set { color: #bbb; }
   #art { width: 300px; height: 300px; margin: 36px 32px 0 40px; border-radius: 12px;
     background: #2a2a2a center / cover no-repeat; flex: none; }
+  /* Which player is controlled, under the art: name plus one dot per player. */
+  #player-chip { position: absolute; left: 40px; top: 414px; width: 300px; text-align: center;
+    font-size: 20px; color: #ccc; }
+  #player-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #player-dots { margin-top: 4px; line-height: 8px; }
+  #player-dots span { display: inline-block; width: 8px; height: 8px; border-radius: 4px;
+    background: #666; margin: 0 4px; }
+  #player-dots span.on { background: #18bcf2; }
   #meta { flex: 1; min-width: 0; text-align: left; margin-top: 36px; margin-right: 32px; }
   #screen-player { background: #121212; }
   /* Long text scrolls instead of being cut (see marquee()). */
@@ -113,6 +121,7 @@
 <div id="screen-player" class="screen hidden">
   <div id="presets"></div>
   <div id="art"></div>
+  <div id="player-chip" class="hidden"><div id="player-name"></div><div id="player-dots"></div></div>
   <div id="meta">
     <div id="playlist" class="marquee"></div>
     <div id="title" class="marquee">—</div>
@@ -228,6 +237,14 @@
     $('icon-pause').classList.toggle('hidden', !playing);
     $('volume').textContent = view.linked ? 'Volume ' + Math.round((p.v || 0) * 100) + '%' : '';
     $('btn-library').classList.toggle('hidden', !p.lib);
+    var many = (p.pc || 0) > 1;
+    $('player-chip').classList.toggle('hidden', !many);
+    if (many) {
+      $('player-name').textContent = p.pn || '';
+      var dots = '';
+      for (var k = 0; k < p.pc; k++) dots += '<span class="' + (k === (p.pi || 0) ? 'on' : '') + '"></span>';
+      $('player-dots').innerHTML = dots;
+    }
     // sh is absent when the player cannot shuffle.
     $('btn-shuffle').classList.toggle('hidden', p.sh === undefined);
     $('btn-shuffle').classList.toggle('on', p.sh === true);
@@ -411,6 +428,13 @@
     back();
   }
 
+  function switchPlayer(dir) {
+    var p = player();
+    if ((p.pc || 0) < 2) return;
+    cmd({ op: 'player', dir: dir });
+    toast('Switching player…');
+  }
+
   function presetPlay(n) {
     var name = (player().p || [])[n - 1];
     if (!name) { toast('Preset ' + n + ' is empty: hold it to save'); return; }
@@ -440,6 +464,20 @@
     b.addEventListener('click', function () { cmd({ op: b.dataset.op }); });
   });
   $('btn-library').addEventListener('click', openLibrary);
+  $('player-chip').addEventListener('click', function () { switchPlayer(1); });
+
+  // Swipe sideways on the player to change player: left = next, right = previous.
+  var swipe = null;
+  $('screen-player').addEventListener('touchstart', function (e) {
+    var t = e.touches[0];
+    swipe = { x: t.clientX, y: t.clientY };
+  }, { passive: true });
+  $('screen-player').addEventListener('touchend', function (e) {
+    if (!swipe) return;
+    var t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 120 && Math.abs(dx) > 2 * Math.abs(dy)) switchPlayer(dx < 0 ? 1 : -1);
+  }, { passive: true });
   $('btn-accept').addEventListener('click', accept);
   $('btn-cancel').addEventListener('click', function () { post('/pair/cancel'); });
   $('btn-forget').addEventListener('click', forget);

@@ -49,8 +49,8 @@ Usually you do not need this button: Home Assistant discovers the Car Thing on i
 2. Home Assistant discovers it in **Settings > Devices & services**. Press **Add**.
 3. Both screens show the same 6-digit code. Press the knob on the Car Thing,
    then submit in Home Assistant.
-4. Choose the Music Assistant player. You can change it later in the
-   integration options.
+4. Choose one or more Music Assistant players. You can change them later in
+   the integration options.
 
 To pair it again (new Home Assistant, reinstall), hold the knob for 5 seconds
 on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
@@ -61,6 +61,7 @@ on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
 - **Touch**: previous, play/pause, next, shuffle (blue when on, shown if the player supports it), and the playlists button (needs a Music Assistant player).
 - **Back**: on the player, opens the playlists; elsewhere, closes the current screen.
 - **Presets 1-4**: press to play the saved playlist. Hold for 2 seconds to save the highlighted playlist (in the playlist browser) or the last playlist started from the Car Thing.
+- **Swipe sideways** on the player (or tap the player name under the art) to switch between players, when you chose more than one.
 - **Top-right button**: press for the clock, hold for the restart and power-off menu.
 - **Hold the knob for 5 seconds** on the player to forget the pairing.
 

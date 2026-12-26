@@ -14,9 +14,17 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .bridge import STORE_VERSION, CarThingBridge
-from .const import CONF_ADDRESS, CONF_KEY, CONF_MEDIA_PLAYER, DOMAIN
+from .const import CONF_ADDRESS, CONF_KEY, CONF_MEDIA_PLAYER, CONF_MEDIA_PLAYERS, DOMAIN
 
 PLATFORMS = [Platform.UPDATE]
+
+
+def players_of(entry: ConfigEntry) -> list[str]:
+    """The players to control. Entries from before 0.6 have a single one."""
+    players = entry.options.get(CONF_MEDIA_PLAYERS)
+    if players:
+        return list(players)
+    return [entry.options[CONF_MEDIA_PLAYER]]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -26,7 +34,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.entry_id,
         entry.data[CONF_ADDRESS],
         bytes.fromhex(entry.data[CONF_KEY]),
-        entry.options[CONF_MEDIA_PLAYER],
+        players_of(entry),
     )
     await bridge.async_start()
     entry.runtime_data = bridge

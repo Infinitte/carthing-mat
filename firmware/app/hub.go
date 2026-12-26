@@ -24,6 +24,9 @@ type PlayerState struct {
 	Album   string    `json:"al,omitempty"`
 	List    string    `json:"pl,omitempty"` // playlist started from the Car Thing
 	Shuffle *bool     `json:"sh,omitempty"` // nil when the player cannot shuffle
+	Player  string    `json:"pn,omitempty"` // name of the player being controlled
+	Index   int       `json:"pi,omitempty"` // its position among the players
+	Players int       `json:"pc,omitempty"` // how many players can be controlled
 	Volume  float64   `json:"v"`
 	ArtID   uint32    `json:"art,omitempty"`   // 0 = no art
 	Presets []*string `json:"p,omitempty"`     // names of presets 1-4, null if empty

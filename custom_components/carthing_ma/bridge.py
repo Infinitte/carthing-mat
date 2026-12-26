@@ -118,12 +118,14 @@ class CarThingBridge:
     """Keeps the authenticated BLE link and translates commands and state."""
 
     def __init__(
-        self, hass: HomeAssistant, entry_id: str, address: str, key: bytes, entity_id: str
+        self, hass: HomeAssistant, entry_id: str, address: str, key: bytes, players: list[str]
     ) -> None:
         self.hass = hass
         self.entry_id = entry_id
         self.address = address
-        self.entity_id = entity_id
+        # Players the Car Thing can control; the user swipes between them.
+        self.players: list[str] = list(players)
+        self._active = 0
         self._key = key
         self._store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry_id}")
         self._presets: list[dict | None] = [None] * PRESETS
@@ -145,7 +147,8 @@ class CarThingBridge:
         # Playlist now playing, when it was started from the Car Thing. HA and
         # Music Assistant do not expose which playlist a queue came from, so
         # anything started elsewhere shows no name.
-        self._now_playing_list: dict | None = None
+        # Per player: the playlist it is playing, when started from here.
+        self._now_playing: dict[str, dict] = {}
         self._art_source: str | None = None
         self._art_id = 0  # id of the art the Car Thing has, 0 = none
         self._art_counter = 0
@@ -159,6 +162,8 @@ class CarThingBridge:
         stored = await self._store.async_load() or {}
         presets = stored.get("presets") or []
         self._presets = (list(presets) + [None] * PRESETS)[:PRESETS]
+        if stored.get("active") in self.players:
+            self._active = self.players.index(stored["active"])
         self.start()
 
     def start(self) -> None:
@@ -174,7 +179,7 @@ class CarThingBridge:
         )
         self._unsubs.append(
             async_track_state_change_event(
-                self.hass, [self.entity_id], self._on_state_change
+                self.hass, self.players, self._on_state_change
             )
         )
         self._unsubs.append(
@@ -436,6 +441,8 @@ class CarThingBridge:
                 await self._play(self._preset(cmd), f"preset {cmd['n']}")
             elif op == "preset_save":
                 await self._save_preset(cmd)
+            elif op == "player":
+                await self._switch_player(int(cmd.get("dir", 1)))
             elif op == "hello":
                 self._on_hello(cmd)
             else:
@@ -489,6 +496,32 @@ class CarThingBridge:
         else:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         async_dispatcher_send(self.hass, signal_firmware(self.entry_id))
+
+    # --- Players --------------------------------------------------------------
+
+    @property
+    def entity_id(self) -> str:
+        """The player the Car Thing controls right now."""
+        return self.players[self._active]
+
+    def _player_name(self) -> str:
+        state = self.hass.states.get(self.entity_id)
+        return (state.attributes.get("friendly_name") if state else None) or self.entity_id
+
+    async def _switch_player(self, direction: int) -> None:
+        if len(self.players) < 2:
+            return
+        self._active = (self._active + (1 if direction > 0 else -1)) % len(self.players)
+        _LOGGER.info("Car Thing now controls %s", self.entity_id)
+        # The art belongs to the previous player. Playlists come from the
+        # Music Assistant library, so the ids the Car Thing has stay valid.
+        self._art_source = None
+        self._art_id = 0
+        await self._save_store()
+        await self._refresh()
+
+    async def _save_store(self) -> None:
+        await self._store.async_save({"presets": self._presets, "active": self.entity_id})
 
     # --- Library and presets --------------------------------------------------
 
@@ -564,7 +597,7 @@ class CarThingBridge:
                 media_content_type=item["media_type"],
             )
         self._last_played = item
-        self._now_playing_list = item
+        self._now_playing[self.entity_id] = item
         await self._send_state()
 
     def _preset(self, cmd: dict) -> dict | None:
@@ -580,7 +613,7 @@ class CarThingBridge:
             _LOGGER.debug("Preset %d not saved: nothing to save", n)
             return
         self._presets[n - 1] = dict(item)
-        await self._store.async_save({"presets": self._presets})
+        await self._save_store()
         _LOGGER.info("Preset %d = %s", n, item["name"])
         await self._send_state()
 
@@ -588,11 +621,14 @@ class CarThingBridge:
 
     @callback
     def _on_state_change(self, event: Event) -> None:
+        entity_id = event.data.get("entity_id")
         new = event.data.get("new_state")
         if new is None or new.state in ("idle", "off", "standby", "unavailable", "unknown"):
             # The queue ended or the player stopped: the playlist is over.
-            self._now_playing_list = None
-        if self._ready:
+            self._now_playing.pop(entity_id, None)
+        # Only the player on screen matters; the others are just watched for
+        # the playlist bookkeeping above.
+        if entity_id == self.entity_id and self._ready:
             self.hass.async_create_background_task(self._refresh(), f"{DOMAIN}_refresh")
 
     async def _refresh(self) -> None:
@@ -656,7 +692,10 @@ class CarThingBridge:
             "t": attrs.get("media_title") or "",
             "a": attrs.get("media_artist") or "",
             "al": attrs.get("media_album_name") or "",
-            "pl": self._now_playing_list["name"] if self._now_playing_list else "",
+            "pl": (self._now_playing.get(self.entity_id) or {}).get("name", ""),
+            "pn": self._player_name(),
+            "pi": self._active,
+            "pc": len(self.players),
             # None (not sent to the UI) when the player cannot shuffle.
             "sh": self._shuffle_state(state),
             "v": round(attrs.get("volume_level") or 0, 2),

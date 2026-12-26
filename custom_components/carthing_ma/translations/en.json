@@ -19,15 +19,16 @@
         "description": "Submit to start a new attempt. The Car Thing will show a new code."
       },
       "player": {
-        "description": "Choose the Music Assistant player this Car Thing controls.",
+        "description": "Choose the Music Assistant players this Car Thing controls. With more than one, swipe sideways on the Car Thing to switch.",
         "data": {
-          "media_player": "Player"
+          "media_players": "Players"
         }
       }
     },
     "error": {
       "pairing_failed": "Could not start pairing with the Car Thing. Check that it is close and on the pairing screen.",
-      "confirm_failed": "The Car Thing did not confirm. Make sure you pressed the knob within a minute and that both codes matched."
+      "confirm_failed": "The Car Thing did not confirm. Make sure you pressed the knob within a minute and that both codes matched.",
+      "no_player": "Choose at least one player."
     },
     "abort": {
       "already_configured": "This Car Thing is already set up.",
@@ -39,11 +40,14 @@
   "options": {
     "step": {
       "init": {
-        "description": "Choose the Music Assistant player this Car Thing controls.",
+        "description": "Choose the Music Assistant players this Car Thing controls. With more than one, swipe sideways on the Car Thing to switch.",
         "data": {
-          "media_player": "Player"
+          "media_players": "Players"
         }
       }
+    },
+    "error": {
+      "no_player": "Choose at least one player."
     }
   },
   "entity": {

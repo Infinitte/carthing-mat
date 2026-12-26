@@ -20,6 +20,7 @@ type Command struct {
 	Offset *int   `json:"offset,omitempty"` // list: page start
 	ID     *int   `json:"id,omitempty"`     // play, preset_save: item id from the last list
 	N      *int   `json:"n,omitempty"`      // preset_play, preset_save: 1-4
+	Dir    *int   `json:"dir,omitempty"`    // player: +1 next, -1 previous
 }
 
 var simpleOps = map[string]bool{
@@ -34,24 +35,32 @@ func (c *Command) Validate() error {
 	ok := false
 	switch {
 	case simpleOps[c.Op]:
-		c.V, c.Offset, c.ID, c.N = nil, nil, nil, nil
+		c.V, c.Offset, c.ID, c.N, c.Dir = nil, nil, nil, nil, nil
 		ok = true
+	case c.Op == "player":
+		ok = c.Dir != nil && (*c.Dir == 1 || *c.Dir == -1)
+		c.V, c.Offset, c.ID, c.N = nil, nil, nil, nil
 	case c.Op == "volume_set":
 		ok = inRange(c.V, 0, 100)
 		c.Offset, c.ID, c.N = nil, nil, nil
+		c.Dir = nil
 	case c.Op == "list":
 		ok = inRange(c.Offset, 0, 100000)
 		c.V, c.ID, c.N = nil, nil, nil
+		c.Dir = nil
 	case c.Op == "play":
 		ok = inRange(c.ID, 0, 100000)
 		c.V, c.Offset, c.N = nil, nil, nil
+		c.Dir = nil
 	case c.Op == "preset_play":
 		ok = inRange(c.N, 1, 4)
 		c.V, c.Offset, c.ID = nil, nil, nil
+		c.Dir = nil
 	case c.Op == "preset_save":
 		// Without an id, HA saves the last playlist started from the Car Thing.
 		ok = inRange(c.N, 1, 4) && (c.ID == nil || inRange(c.ID, 0, 100000))
 		c.V, c.Offset = nil, nil
+		c.Dir = nil
 	}
 	if !ok {
 		return fmt.Errorf("invalid command %q", c.Op)
