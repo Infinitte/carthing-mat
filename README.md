@@ -17,9 +17,11 @@ Always use a firmware and an integration from the same release.
 
 ## Install the integration
 
-With [HACS](https://hacs.xyz): add `https://github.com/Infinitte/carthing-mat`
-as a custom repository of type **Integration**, install **Music Assistant
-Thing**, and restart Home Assistant.
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Infinitte&repository=carthing-mat&category=integration)
+
+With [HACS](https://hacs.xyz): press the button above, or add
+`https://github.com/Infinitte/carthing-mat` as a custom repository of type
+**Integration**. Download **Music Assistant Thing** and restart Home Assistant.
 
 By hand: copy `custom_components/carthing_ma/` to `/config/custom_components/`
 and restart Home Assistant.
@@ -38,6 +40,10 @@ range of the Car Thing. With a proxy, enable active connections.
 To build the zip yourself, see [firmware/README.md](firmware/README.md).
 
 ## Pair
+
+[![Open your Home Assistant instance and start setting up Music Assistant Thing.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=carthing_ma)
+
+Usually you do not need this button: Home Assistant discovers the Car Thing on its own.
 
 1. Turn on the Car Thing. On first boot it shows a pairing screen.
 2. Home Assistant discovers it in **Settings > Devices & services**. Press **Add**.
