@@ -425,10 +425,7 @@ class CarThingBridge:
             if op in SIMPLE_COMMANDS:
                 await self._player_call(SIMPLE_COMMANDS[op])
             elif op == "shuffle":
-                # Toggle: the Car Thing does not need to know the current state.
-                state = self.hass.states.get(self.entity_id)
-                current = bool(state and state.attributes.get("shuffle"))
-                await self._player_call("shuffle_set", shuffle=not current)
+                await self._toggle_shuffle()
             elif op == "volume_set":
                 await self._player_call("volume_set", volume_level=min(int(cmd["v"]), 100) / 100)
             elif op == "list":
@@ -607,6 +604,50 @@ class CarThingBridge:
         # MediaPlayerEntityFeature.SHUFFLE_SET
         return bool(state and (state.attributes.get("supported_features") or 0) & 32768)
 
+    def _ma_queue(self) -> tuple[Any, Any] | None:
+        """Music Assistant client and queue behind our player, if it is one.
+
+        HA's media_player.shuffle_set on a Music Assistant player does nothing
+        when the player has no active queue, while Music Assistant's own UI
+        shuffles the player's queue. Going to the queue directly does the same.
+        """
+        if self._ma_entry_id() is None:
+            return None
+        from homeassistant.components.media_player.const import DATA_COMPONENT
+
+        component = self.hass.data.get(DATA_COMPONENT)
+        entity = component.get_entity(self.entity_id) if component else None
+        mass = getattr(entity, "mass", None)
+        player_id = getattr(entity, "player_id", None)
+        if mass is None or player_id is None:
+            return None
+        queue = getattr(entity, "active_queue", None) or mass.player_queues.get(player_id)
+        return (mass, queue) if queue is not None else None
+
+    async def _toggle_shuffle(self) -> None:
+        ma = self._ma_queue()
+        if ma is not None:
+            mass, queue = ma
+            enable = not queue.shuffle_enabled
+            _LOGGER.debug("Shuffle %s on Music Assistant queue %s", enable, queue.queue_id)
+            # The client renamed queue_command_shuffle to shuffle; HA may ship either.
+            shuffle = getattr(mass.player_queues, "queue_command_shuffle", None) or mass.player_queues.shuffle
+            await shuffle(queue.queue_id, enable)
+        else:
+            state = self.hass.states.get(self.entity_id)
+            current = bool(state and state.attributes.get("shuffle"))
+            await self._player_call("shuffle_set", blocking=True, shuffle=not current)
+        await self._send_state()
+
+    def _shuffle_state(self, state) -> bool | None:
+        """Current shuffle, or None when the player cannot shuffle."""
+        ma = self._ma_queue()
+        if ma is not None:
+            return bool(ma[1].shuffle_enabled)
+        if not self._can_shuffle(state):
+            return None
+        return state.attributes.get("shuffle")
+
     def _state_payload(self) -> dict:
         state = self.hass.states.get(self.entity_id)
         attrs = state.attributes if state else {}
@@ -617,7 +658,7 @@ class CarThingBridge:
             "al": attrs.get("media_album_name") or "",
             "pl": self._now_playing_list["name"] if self._now_playing_list else "",
             # None (not sent to the UI) when the player cannot shuffle.
-            "sh": attrs.get("shuffle") if self._can_shuffle(state) else None,
+            "sh": self._shuffle_state(state),
             "v": round(attrs.get("volume_level") or 0, 2),
             "art": self._art_id,
             "p": [p["name"] if p else None for p in self._presets],
