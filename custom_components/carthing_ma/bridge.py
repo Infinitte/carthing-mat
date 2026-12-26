@@ -77,6 +77,10 @@ POLL_INTERVAL = timedelta(seconds=15)
 # A firmware that has not said hello this long after our first message
 # predates protocol 5.
 HELLO_TIMEOUT = 15
+# After stopping the player that holds a busy source, retry this many times,
+# this many seconds apart, while its slot is released.
+TAKE_OVER_ATTEMPTS = 4
+TAKE_OVER_DELAY = 0.5
 
 KIND_STATE = 0x01
 KIND_LIST = 0x02
@@ -427,7 +431,10 @@ class CarThingBridge:
 
     async def _run(self, op: str, cmd: dict) -> None:
         try:
-            if op in SIMPLE_COMMANDS:
+            if op == "play_pause" and not self._is_playing(self.entity_id):
+                # Resuming can hit a busy Spotify account like a new playlist.
+                await self._start(lambda: self._player_call("media_play", blocking=True), "resume")
+            elif op in SIMPLE_COMMANDS:
                 await self._player_call(SIMPLE_COMMANDS[op])
             elif op == "shuffle":
                 await self._toggle_shuffle()
@@ -520,6 +527,86 @@ class CarThingBridge:
         await self._save_store()
         await self._refresh()
 
+    def _is_playing(self, entity_id: str) -> bool:
+        state = self.hass.states.get(entity_id)
+        return bool(state and state.state == "playing")
+
+    @staticmethod
+    def _held_by(err: BaseException) -> tuple[str | None, str | None] | None:
+        """(queue_id, player name) when err says another player holds the source.
+
+        Music Assistant refuses to start when a Spotify account (or any single
+        stream source) is busy on another of its players, with a
+        ProviderStreamHeldError naming that player; its own UI then offers to
+        stop it. HA's Music Assistant integration re-raises it as a
+        HomeAssistantError with the original as the cause.
+        """
+        cause: BaseException | None = err
+        while cause is not None:
+            if type(cause).__name__ == "ProviderStreamHeldError" or getattr(cause, "error_code", None) == 29:
+                data = getattr(cause, "data", None) or {}
+                name = data.get("player_name")
+                if name is None:
+                    # "Spotify is already playing on Despacho. Stop playback there first."
+                    message = str(cause)
+                    if " is already playing on " in message:
+                        name = message.split(" is already playing on ", 1)[1].split(". ", 1)[0].rstrip(".")
+                return data.get("queue_id"), name
+            cause = cause.__cause__
+        return None
+
+    def _ma_client(self) -> Any:
+        """The Music Assistant client behind our player, if it is one."""
+        if self._ma_entry_id() is None:
+            return None
+        from homeassistant.components.media_player.const import DATA_COMPONENT
+
+        component = self.hass.data.get(DATA_COMPONENT)
+        entity = component.get_entity(self.entity_id) if component else None
+        return getattr(entity, "mass", None)
+
+    async def _stop_holder(self, queue_id: str | None, name: str | None) -> bool:
+        """Stop the Music Assistant player that holds the source. True if stopped."""
+        mass = self._ma_client()
+        if mass is None:
+            return False
+        if queue_id is None and name:
+            for player in getattr(mass.players, "players", None) or []:
+                if getattr(player, "display_name", None) == name or getattr(player, "name", None) == name:
+                    queue_id = player.player_id
+                    break
+        if queue_id is None:
+            return False
+        # The client renamed queue_command_stop to stop; HA may ship either.
+        stop = getattr(mass.player_queues, "queue_command_stop", None) or mass.player_queues.stop
+        await stop(queue_id)
+        return True
+
+    async def _start(self, action, what: str) -> None:
+        """Start playback, taking over a busy source only when Music Assistant asks.
+
+        Nothing is stopped up front: another source, or a second Spotify account
+        that steps in for a busy one, may play fine. Only when Music Assistant
+        refuses because another of its players holds the source (the question
+        its UI would ask) is that player stopped and the start tried again.
+        Stop rather than pause: Music Assistant stops a paused holder the same
+        way, and keeps its queue to resume later.
+        """
+        for attempt in range(TAKE_OVER_ATTEMPTS + 1):
+            try:
+                await action()
+                return
+            except Exception as err:  # noqa: BLE001 - re-raised unless it is the busy source
+                held = self._held_by(err)
+                if held is None or attempt == TAKE_OVER_ATTEMPTS:
+                    raise
+                if attempt == 0:
+                    _LOGGER.info("%s: %s. Taking over", what, err)
+                    if not await self._stop_holder(*held):
+                        raise
+                # The holder frees its slot shortly after stopping.
+                await asyncio.sleep(TAKE_OVER_DELAY)
+
     async def _save_store(self) -> None:
         await self._store.async_save({"presets": self._presets, "active": self.entity_id})
 
@@ -581,21 +668,25 @@ class CarThingBridge:
             _LOGGER.warning("Nothing to play for %s", what)
             return
         _LOGGER.info("Playing %s (%s) on %s", item["name"], item["uri"], self.entity_id)
-        # Blocking, so a failure raises here and gets logged by _run.
-        if self._ma_entry_id() is not None:
-            await self.hass.services.async_call(
-                MA_DOMAIN,
-                "play_media",
-                {ATTR_ENTITY_ID: self.entity_id, "media_id": item["uri"], "media_type": item["media_type"]},
-                blocking=True,
-            )
-        else:
-            await self._player_call(
-                "play_media",
-                blocking=True,
-                media_content_id=item["uri"],
-                media_content_type=item["media_type"],
-            )
+
+        async def play() -> None:
+            # Blocking, so a failure raises and _start can react to it.
+            if self._ma_entry_id() is not None:
+                await self.hass.services.async_call(
+                    MA_DOMAIN,
+                    "play_media",
+                    {ATTR_ENTITY_ID: self.entity_id, "media_id": item["uri"], "media_type": item["media_type"]},
+                    blocking=True,
+                )
+            else:
+                await self._player_call(
+                    "play_media",
+                    blocking=True,
+                    media_content_id=item["uri"],
+                    media_content_type=item["media_type"],
+                )
+
+        await self._start(play, item["name"])
         self._last_played = item
         self._now_playing[self.entity_id] = item
         await self._send_state()
