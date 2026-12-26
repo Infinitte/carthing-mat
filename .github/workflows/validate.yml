@@ -1,0 +1,29 @@
+name: Validate
+
+# HACS and Home Assistant checks for the integration. Both must pass, with no
+# ignored checks, before submitting the repo to the HACS default list.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Hassfest
+        uses: home-assistant/actions/hassfest@master
