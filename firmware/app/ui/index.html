@@ -18,6 +18,11 @@
     background: #2a2a2a; color: #fff; margin: 0 16px; }
   .actions button.primary, .menu .sel { background: #18bcf2; color: #00131a; font-weight: bold; }
   button:active { filter: brightness(1.4); }
+  /* No focus ring or tap highlight: the knob and buttons do not move a focus,
+     so the ring Chromium leaves after a tap is just a stray blue box. */
+  * { -webkit-tap-highlight-color: transparent; }
+  *:focus { outline: none; }
+  button::-moz-focus-inner { border: 0; }
   svg { width: 56px; height: 56px; fill: #fff; }
 
   /* Pairing */
