@@ -24,7 +24,7 @@ type Command struct {
 
 var simpleOps = map[string]bool{
 	"play_pause": true, "next": true, "previous": true,
-	"volume_up": true, "volume_down": true,
+	"volume_up": true, "volume_down": true, "shuffle": true,
 }
 
 func inRange(v *int, lo, hi int) bool { return v != nil && *v >= lo && *v <= hi }

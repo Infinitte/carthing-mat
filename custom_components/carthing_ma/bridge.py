@@ -424,6 +424,11 @@ class CarThingBridge:
         try:
             if op in SIMPLE_COMMANDS:
                 await self._player_call(SIMPLE_COMMANDS[op])
+            elif op == "shuffle":
+                # Toggle: the Car Thing does not need to know the current state.
+                state = self.hass.states.get(self.entity_id)
+                current = bool(state and state.attributes.get("shuffle"))
+                await self._player_call("shuffle_set", shuffle=not current)
             elif op == "volume_set":
                 await self._player_call("volume_set", volume_level=min(int(cmd["v"]), 100) / 100)
             elif op == "list":
@@ -597,6 +602,11 @@ class CarThingBridge:
         await self._send_state()
         await self._send_art()
 
+    @staticmethod
+    def _can_shuffle(state) -> bool:
+        # MediaPlayerEntityFeature.SHUFFLE_SET
+        return bool(state and (state.attributes.get("supported_features") or 0) & 32768)
+
     def _state_payload(self) -> dict:
         state = self.hass.states.get(self.entity_id)
         attrs = state.attributes if state else {}
@@ -606,6 +616,8 @@ class CarThingBridge:
             "a": attrs.get("media_artist") or "",
             "al": attrs.get("media_album_name") or "",
             "pl": self._now_playing_list["name"] if self._now_playing_list else "",
+            # None (not sent to the UI) when the player cannot shuffle.
+            "sh": attrs.get("shuffle") if self._can_shuffle(state) else None,
             "v": round(attrs.get("volume_level") or 0, 2),
             "art": self._art_id,
             "p": [p["name"] if p else None for p in self._presets],

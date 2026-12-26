@@ -225,6 +225,7 @@ func TestCommandValidation(t *testing.T) {
 		ok  bool
 	}{
 		{Command{Op: "next"}, true},
+		{Command{Op: "shuffle"}, true},
 		{Command{Op: "next", N: &five}, true}, // extra fields are dropped
 		{Command{Op: "preset_save", N: &five}, false},
 		{Command{Op: "volume_set", V: &big}, false},

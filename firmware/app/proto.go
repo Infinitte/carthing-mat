@@ -42,7 +42,7 @@ const Protocol = 5
 
 // Features lists what this firmware can show, so a newer integration can
 // leave out what an older firmware does not support.
-var Features = []string{"art", "list", "presets", "clock", "playlist"}
+var Features = []string{"art", "list", "presets", "clock", "playlist", "shuffle"}
 
 // Kinds of messages from HA.
 const (

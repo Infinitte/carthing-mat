@@ -52,7 +52,7 @@ on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
 ## Controls
 
 - **Knob**: volume. Press it for play/pause. In lists and menus, turn to move and press to choose.
-- **Touch**: previous, play/pause, next, and the playlists button (needs a Music Assistant player).
+- **Touch**: previous, play/pause, next, shuffle (blue when on, shown if the player supports it), and the playlists button (needs a Music Assistant player).
 - **Back**: on the player, opens the playlists; elsewhere, closes the current screen.
 - **Presets 1-4**: press to play the saved playlist. Hold for 2 seconds to save the highlighted playlist (in the playlist browser) or the last playlist started from the Car Thing.
 - **Top-right button**: press for the clock, hold for the restart and power-off menu.
