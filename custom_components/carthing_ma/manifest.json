@@ -7,6 +7,10 @@
       "connectable": true
     }
   ],
+  "categories": [
+    "buttons_remotes",
+    "media_entertainment"
+  ],
   "codeowners": [
     "@Infinitte"
   ],
