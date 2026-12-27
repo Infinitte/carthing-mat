@@ -26,7 +26,8 @@ MAX_ATTRIBUTE = 512
 # Thing shows a banner asking for a firmware update.
 #   4  framed messages, state, lists, art
 #   5  hello: the Car Thing reports its firmware, protocol and features
-PROTOCOL = 5
+#   6  art cache by id, players overview and prefetch of upcoming covers
+PROTOCOL = 6
 MIN_FIRMWARE_PROTOCOL = 4
 
 # What a firmware that predates the hello (protocol 4) can show.

@@ -29,9 +29,12 @@ import logging
 import os
 import struct
 import time
+import zlib
+from collections import OrderedDict
 from datetime import timedelta
 from typing import Any
 
+import aiohttp
 from bleak import BleakClient
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
@@ -85,6 +88,7 @@ TAKE_OVER_DELAY = 0.5
 KIND_STATE = 0x01
 KIND_LIST = 0x02
 KIND_ART = 0x03
+KIND_PLAYERS = 0x04  # protocol 6: every player and the next track
 
 PAGE_SIZE = 20
 ART_SIZE = 240  # pixels; BLE is slow, keep the JPEG small
@@ -154,8 +158,17 @@ class CarThingBridge:
         # Per player: the playlist it is playing, when started from here.
         self._now_playing: dict[str, dict] = {}
         self._art_source: str | None = None
-        self._art_id = 0  # id of the art the Car Thing has, 0 = none
-        self._art_counter = 0
+        self._art_id = 0  # cover shown for the active player, 0 = none
+        # Covers the Car Thing holds, oldest first, mirroring its cache.
+        self._art_sent: OrderedDict[int, None] = OrderedDict()
+        # The same cover reaches us by two URLs: Music Assistant's for the next
+        # track, Home Assistant's once it plays. Map the second to the first.
+        self._art_alias: dict[str, int] = {}
+        self._next_cover: tuple[str, int] | None = None  # (title, art id)
+        self._art_cache_size = 1
+        self._last_overview: bytes | None = None
+        self._prefetch_task: asyncio.Task | None = None
+        self._prefetch_again = False
         # What the Car Thing reported in its hello (None until it does).
         self.firmware_version: str | None = None
         self.firmware_protocol: int | None = None
@@ -329,6 +342,10 @@ class CarThingBridge:
             # A new session means a restarted Car Thing may have lost the art.
             self._art_source = None
             self._art_id = 0
+            self._art_sent.clear()
+            self._art_alias.clear()
+            self._next_cover = None
+            self._last_overview = None
             self._retry_at.pop(address, None)
             # The Car Thing may have been reflashed: wait for its hello again.
             # The version stays as it was until then, so the UI does not blink.
@@ -470,11 +487,13 @@ class CarThingBridge:
             self._hello_timer.cancel()
             self._hello_timer = None
         version = str(cmd.get("fw") or "unknown")
+        self._art_cache_size = max(1, int(cmd.get("art_cache") or 1))
         self._set_firmware(
             version[1:] if version.startswith("v") else version,
             int(cmd.get("proto") or 0),
             frozenset(cmd.get("features") or ()),
         )
+        self._schedule_prefetch()
 
     @callback
     def _no_hello(self) -> None:
@@ -520,8 +539,9 @@ class CarThingBridge:
             return
         self._active = (self._active + (1 if direction > 0 else -1)) % len(self.players)
         _LOGGER.info("Car Thing now controls %s", self.entity_id)
-        # The art belongs to the previous player. Playlists come from the
-        # Music Assistant library, so the ids the Car Thing has stay valid.
+        # The art belongs to the previous player; the new one's is often in the
+        # Car Thing's cache already. Playlists come from the Music Assistant
+        # library, so the ids the Car Thing has stay valid.
         self._art_source = None
         self._art_id = 0
         await self._save_store()
@@ -717,14 +737,20 @@ class CarThingBridge:
         if new is None or new.state in ("idle", "off", "standby", "unavailable", "unknown"):
             # The queue ended or the player stopped: the playlist is over.
             self._now_playing.pop(entity_id, None)
-        # Only the player on screen matters; the others are just watched for
-        # the playlist bookkeeping above.
-        if entity_id == self.entity_id and self._ready:
+        if not self._ready:
+            return
+        if entity_id == self.entity_id:
             self.hass.async_create_background_task(self._refresh(), f"{DOMAIN}_refresh")
+        else:
+            # Another player: only the overview and its prefetched cover.
+            self._schedule_prefetch()
 
     async def _refresh(self) -> None:
+        """Active player first: state, its cover, then everything prefetched."""
+        self._pick_art()
         await self._send_state()
         await self._send_art()
+        self._schedule_prefetch()
 
     @staticmethod
     def _can_shuffle(state) -> bool:
@@ -810,7 +836,101 @@ class CarThingBridge:
         if await self._send(KIND_STATE, sent):
             self._last_sent = data
 
+    # --- Album covers, cache and prefetch --------------------------------------
+
+    def _art_id_for(self, source: str) -> int:
+        """Stable id for a cover, so the Car Thing never gets it twice."""
+        return self._art_alias.get(source) or zlib.crc32(source.encode()) or 1
+
+    @property
+    def _prefetching(self) -> bool:
+        return "prefetch" in self.features and self._art_cache_size > 1
+
+    async def _ensure_art(self, source: str, fetch) -> int:
+        """Send a cover unless the Car Thing has it. Returns its id, 0 on failure."""
+        art_id = self._art_id_for(source)
+        if art_id in self._art_sent:
+            self._art_sent.move_to_end(art_id)
+            return art_id
+        raw = await fetch()
+        if not raw:
+            return 0
+        try:
+            jpeg = await self.hass.async_add_executor_job(_small_jpeg, raw)
+        except Exception:  # noqa: BLE001 - a broken image is just no cover
+            _LOGGER.debug("Could not resize a cover", exc_info=True)
+            return 0
+        if not await self._send(KIND_ART, struct.pack(">I", art_id) + jpeg):
+            return 0
+        self._art_sent[art_id] = None
+        while len(self._art_sent) > self._art_cache_size:
+            self._art_sent.popitem(last=False)
+        return art_id
+
+    def _entity_fetcher(self, entity_id: str):
+        async def fetch() -> bytes | None:
+            from homeassistant.components.media_player.const import DATA_COMPONENT
+
+            component = self.hass.data.get(DATA_COMPONENT)
+            entity = component.get_entity(entity_id) if component else None
+            if entity is None:
+                return None
+            try:
+                data, _content_type = await entity.async_get_media_image()
+                return data
+            except Exception:  # noqa: BLE001 - art is optional
+                _LOGGER.debug("Could not get the cover of %s", entity_id, exc_info=True)
+                return None
+
+        return fetch
+
+    def _url_fetcher(self, url: str):
+        async def fetch() -> bytes | None:
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            try:
+                async with async_get_clientsession(self.hass).get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                    resp.raise_for_status()
+                    return await resp.read()
+            except Exception:  # noqa: BLE001 - art is optional
+                _LOGGER.debug("Could not download %s", url, exc_info=True)
+                return None
+
+        return fetch
+
+    def _cached_art(self, source: str, title: str) -> int:
+        """Id of this cover if the Car Thing has it, else 0."""
+        art_id = self._art_id_for(source)
+        if art_id in self._art_sent:
+            return art_id
+        if self._next_cover and self._next_cover[0] == title and self._next_cover[1] in self._art_sent:
+            # The track we prefetched as "next" is now playing: same cover.
+            self._art_alias[source] = self._next_cover[1]
+            while len(self._art_alias) > 4 * self._art_cache_size:
+                self._art_alias.pop(next(iter(self._art_alias)))
+            return self._next_cover[1]
+        return 0
+
+    @callback
+    def _pick_art(self) -> None:
+        """Before a state goes out: the new cover if cached, else none.
+
+        So the first state after a skip or a swipe already shows the right
+        cover, or at least never the previous track's.
+        """
+        if "art" not in self.features:
+            return
+        state = self.hass.states.get(self.entity_id)
+        source = state.attributes.get("entity_picture") if state else None
+        if source == self._art_source:
+            return
+        art_id = self._cached_art(source, state.attributes.get("media_title") or "") if source else 0
+        if art_id or not source:
+            self._art_source = source
+        self._art_id = art_id
+
     async def _send_art(self) -> None:
+        """Cover of the active player, when _pick_art did not find it cached."""
         if "art" not in self.features:
             return
         state = self.hass.states.get(self.entity_id)
@@ -822,32 +942,97 @@ class CarThingBridge:
             self._art_id = 0
             await self._send_state()
             return
-        # Hide the previous album's art while the new one travels.
-        self._art_id = 0
-        await self._send_state()
-        jpeg = await self._fetch_art()
-        if jpeg is None or self._art_source != source:
-            return
-        self._art_counter += 1
-        if await self._send(KIND_ART, struct.pack(">I", self._art_counter) + jpeg):
-            self._art_id = self._art_counter
+        art_id = self._cached_art(source, state.attributes.get("media_title") or "")
+        if not art_id:
+            # Hide the previous album's cover while the new one travels.
+            self._art_id = 0
             await self._send_state()
+            art_id = await self._ensure_art(source, self._entity_fetcher(self.entity_id))
+        if self._art_source != source:
+            return  # the track changed meanwhile
+        self._art_id = art_id if art_id in self._art_sent else 0
+        await self._send_state()
 
-    async def _fetch_art(self) -> bytes | None:
-        from homeassistant.components.media_player.const import DATA_COMPONENT
-
-        component = self.hass.data.get(DATA_COMPONENT)
-        entity = component.get_entity(self.entity_id) if component else None
-        if entity is None:
+    def _next_track(self) -> tuple[dict, str | None] | None:
+        """Next track of the active player and the URL of its cover."""
+        mass = self._ma_client()
+        ma = self._ma_queue()
+        if mass is None or ma is None:
             return None
+        item = getattr(ma[1], "next_item", None)
+        if item is None:
+            return None
+        media = getattr(item, "media_item", None)
+        title = getattr(media, "name", None) or getattr(item, "name", "")
+        artists = ", ".join(a.name for a in (getattr(media, "artists", None) or []) if getattr(a, "name", None))
         try:
-            data, _content_type = await entity.async_get_media_image()
-            if not data:
-                return None
-            return await self.hass.async_add_executor_job(_small_jpeg, data)
-        except Exception:  # noqa: BLE001 - art is optional
-            _LOGGER.debug("Could not get album art", exc_info=True)
-            return None
+            url = mass.get_media_item_image_url(item)
+        except Exception:  # noqa: BLE001 - no cover is fine
+            url = None
+        return {"t": title, "a": artists}, url
+
+    def _overview(self, next_track: dict | None) -> dict:
+        players = []
+        for entity_id in self.players:
+            state = self.hass.states.get(entity_id)
+            attrs = state.attributes if state else {}
+            source = attrs.get("entity_picture")
+            art_id = self._art_id_for(source) if source else 0
+            players.append({
+                "n": attrs.get("friendly_name") or entity_id,
+                "s": state.state if state else "unavailable",
+                "t": attrs.get("media_title") or "",
+                "a": attrs.get("media_artist") or "",
+                # Only a cover the Car Thing has; it shows none otherwise.
+                "art": art_id if art_id in self._art_sent else 0,
+            })
+        return {"players": players, "next": next_track}
+
+    async def _send_overview(self, next_track: dict | None) -> None:
+        data = json.dumps(self._overview(next_track), ensure_ascii=False, separators=(",", ":")).encode()
+        if data != self._last_overview and await self._send(KIND_PLAYERS, data):
+            self._last_overview = data
+
+    @callback
+    def _schedule_prefetch(self) -> None:
+        if not self._ready or not self._prefetching:
+            return
+        if self._prefetch_task is not None and not self._prefetch_task.done():
+            self._prefetch_again = True
+            return
+        self._prefetch_task = self.hass.async_create_background_task(self._prefetch(), f"{DOMAIN}_prefetch")
+
+    async def _prefetch(self) -> None:
+        """Covers likely needed next, most likely first, then the overview.
+
+        1. The next track of the active player (skipping shows it at once).
+        2. What the other players are playing (swiping shows it at once).
+        Each cover is one message, so a state update never waits behind more
+        than one of them. The active player's own cover is not here: _refresh
+        sends it before scheduling this.
+        """
+        while True:
+            self._prefetch_again = False
+            next_track: dict | None = None
+            nxt = self._next_track()
+            if nxt is not None:
+                next_track, url = nxt
+                if url:
+                    art_id = await self._ensure_art(url, self._url_fetcher(url))
+                    next_track["art"] = art_id
+                    if art_id:
+                        self._next_cover = (next_track["t"], art_id)
+            await self._send_overview(next_track)
+            for entity_id in self.players:
+                if entity_id == self.entity_id or not self._ready:
+                    continue
+                state = self.hass.states.get(entity_id)
+                source = state.attributes.get("entity_picture") if state else None
+                if source:
+                    await self._ensure_art(source, self._entity_fetcher(entity_id))
+            await self._send_overview(next_track)
+            if not self._prefetch_again or not self._ready:
+                return
 
     async def _send(self, kind: int, content: bytes) -> bool:
         """Seal, frame and write one message to the Car Thing."""

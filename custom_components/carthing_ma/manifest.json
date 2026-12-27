@@ -23,5 +23,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/Infinitte/carthing-mat/issues",
   "requirements": [],
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

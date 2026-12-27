@@ -58,12 +58,18 @@ on the Car Thing, choose **Forget**, and remove the device in Home Assistant.
 ## Controls
 
 - **Knob**: volume. Press it for play/pause. In lists and menus, turn to move and press to choose.
+- **Playlists**: scroll with a finger or the knob; tap one to play it.
 - **Touch**: previous, play/pause, next, shuffle (blue when on, shown if the player supports it), and the playlists button (needs a Music Assistant player).
 - **Back**: on the player, opens the playlists; elsewhere, closes the current screen.
 - **Presets 1-4**: press to play the saved playlist. Hold for 2 seconds to save the highlighted playlist (in the playlist browser) or the last playlist started from the Car Thing.
 - **Swipe sideways** on the player (or tap the player name under the art) to switch between players, when you chose more than one.
 - **Top-right button**: press for the clock, hold for the restart and power-off menu.
 - **Hold the knob for 5 seconds** on the player to forget the pairing.
+
+Home Assistant sends the covers of the next track and of your other players in
+advance, while nothing else is going on, so skipping a track or swiping to
+another player shows the new one at once. This needs firmware 0.7 or newer;
+older firmware keeps working without it.
 
 After 15 minutes paused on the player with no input, the Car Thing switches to the
 clock, which moves a little every minute to avoid burning in the screen. Any

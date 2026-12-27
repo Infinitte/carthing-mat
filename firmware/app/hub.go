@@ -37,6 +37,29 @@ type PlayerState struct {
 	Need    int       `json:"need,omitempty"`  // minimum firmware protocol HA needs
 }
 
+// PlayerSummary is one player in an Overview.
+type PlayerSummary struct {
+	Name   string `json:"n"`
+	State  string `json:"s"`
+	Title  string `json:"t,omitempty"`
+	Artist string `json:"a,omitempty"`
+	ArtID  uint32 `json:"art,omitempty"`
+}
+
+// Track is the next track of the active player.
+type Track struct {
+	Title  string `json:"t,omitempty"`
+	Artist string `json:"a,omitempty"`
+	ArtID  uint32 `json:"art,omitempty"`
+}
+
+// Overview is what HA sends as KindPlayers, so the UI can switch player or
+// skip a track without waiting for HA.
+type Overview struct {
+	Players []PlayerSummary `json:"players"`
+	Next    *Track          `json:"next,omitempty"`
+}
+
 // MediaList is a page of playlists, sent by HA as KindList.
 type MediaList struct {
 	Kind   string `json:"kind"`
@@ -63,6 +86,7 @@ type View struct {
 	Linked   bool        `json:"linked"`
 	Player   PlayerState `json:"player"`
 	List     *MediaList  `json:"list,omitempty"`
+	Overview *Overview   `json:"overview,omitempty"`
 	ListSeq  int         `json:"listSeq,omitempty"` // bumps on every list from HA
 	Clock    bool        `json:"clock,omitempty"`   // the system clock was set from HA
 	Firmware string      `json:"fw"`                // this firmware's version
@@ -90,15 +114,15 @@ type Hub struct {
 	radio   Radio
 	subs    map[chan View]struct{}
 	expiry  *time.Timer
-	art     []byte // JPEG for view.Player.ArtID
-	artID   uint32
+	art     *ArtCache
 	version string
 	hello   bool // hello sent in this session
 }
 
 // NewHub loads the stored key, if any. A missing key means unpaired.
 func NewHub(keyPath, version string) (*Hub, error) {
-	h := &Hub{keyPath: keyPath, version: version, pairer: NewPairer(), subs: map[chan View]struct{}{}}
+	h := &Hub{keyPath: keyPath, version: version, pairer: NewPairer(), subs: map[chan View]struct{}{},
+		art: NewArtCache(ArtCacheSize)}
 	h.view.Mode = ModeUnpaired
 	h.view.Firmware, h.view.Protocol = version, Protocol
 	raw, err := os.ReadFile(keyPath)
@@ -214,7 +238,8 @@ func (h *Hub) Forget() error {
 	h.view.Linked = false
 	h.view.Player = PlayerState{}
 	h.view.List = nil
-	h.art, h.artID = nil, 0
+	h.view.Overview = nil
+	h.art.Clear()
 	h.resetPairingLocked()
 	return nil
 }
@@ -362,8 +387,17 @@ func (h *Hub) OnState(chunk []byte) {
 		if len(content) < 4 {
 			return
 		}
-		h.artID = binary.BigEndian.Uint32(content)
-		h.art = append([]byte(nil), content[4:]...)
+		h.art.Put(binary.BigEndian.Uint32(content), append([]byte(nil), content[4:]...))
+		// Nothing on screen changes by itself: the state or overview that
+		// uses this id says so.
+		return
+	case KindPlayers:
+		var ov Overview
+		if err := json.Unmarshal(content, &ov); err != nil {
+			log.Printf("overview unreadable: %v", err)
+			return
+		}
+		h.view.Overview = &ov
 	default:
 		log.Printf("unknown message kind 0x%02x", kind)
 		return
@@ -371,19 +405,16 @@ func (h *Hub) OnState(chunk []byte) {
 	h.publishLocked()
 }
 
-// Art returns the album art JPEG if it is the one with this id.
+// Art returns a cached album cover, or nil.
 func (h *Hub) Art(id uint32) []byte {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if id == 0 || id != h.artID {
-		return nil
-	}
-	return h.art
+	return h.art.Get(id)
 }
 
 func (h *Hub) helloMsg() []byte {
 	msg, _ := json.Marshal(map[string]any{
-		"op": "hello", "fw": h.version, "proto": Protocol, "features": Features,
+		"op": "hello", "fw": h.version, "proto": Protocol, "features": Features, "art_cache": ArtCacheSize,
 	})
 	return msg
 }

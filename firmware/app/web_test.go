@@ -253,7 +253,7 @@ func TestArtServedFromState(t *testing.T) {
 	srv := httptest.NewServer(NewWebHandler(hub, fakeSystem{}))
 	defer srv.Close()
 	hub.mu.Lock()
-	hub.artID, hub.art = 7, []byte("jpeg")
+	hub.art.Put(7, []byte("jpeg"))
 	hub.mu.Unlock()
 	resp, err := http.Get(srv.URL + "/art?id=7")
 	if err != nil {
@@ -302,7 +302,7 @@ func TestHelloAfterFirstMessage(t *testing.T) {
 	}
 	body := hello[4 : len(hello)-16]
 	if !strings.Contains(string(body), `"op":"hello"`) || !strings.Contains(string(body), `"fw":"v9.9.9"`) ||
-		!strings.Contains(string(body), `"proto":5`) {
+		!strings.Contains(string(body), `"proto":6`) || !strings.Contains(string(body), `"art_cache":16`) {
 		t.Fatalf("hello = %s", body)
 	}
 	// Only once per session.
@@ -315,5 +315,26 @@ func TestHelloAfterFirstMessage(t *testing.T) {
 	}
 	if hub.view.Player.Need != 0 || hub.view.Firmware != "v9.9.9" || hub.view.Protocol != Protocol {
 		t.Fatalf("view = %+v", hub.view)
+	}
+}
+
+func TestOverviewAndArtCache(t *testing.T) {
+	hub, _, _ := newTestHub(t, make([]byte, 32))
+	hub.OnAuth(make([]byte, 16))
+	ks := hub.session.session
+	send := func(seq uint32, kind byte, content []byte) {
+		for _, c := range Frame(haSeal(ks, seq, append([]byte{kind}, content...)), maxChunk) {
+			hub.OnState(c)
+		}
+	}
+	send(1, KindArt, append([]byte{0, 0, 0, 9}, []byte("jpeg9")...))
+	send(2, KindArt, append([]byte{0, 0, 0, 8}, []byte("jpeg8")...))
+	send(3, KindPlayers, []byte(`{"players":[{"n":"Kitchen","s":"playing","t":"A","art":9},{"n":"Office","s":"paused"}],"next":{"t":"B","art":8}}`))
+	if string(hub.Art(9)) != "jpeg9" || string(hub.Art(8)) != "jpeg8" {
+		t.Fatal("covers not cached")
+	}
+	ov := hub.view.Overview
+	if ov == nil || len(ov.Players) != 2 || ov.Players[0].ArtID != 9 || ov.Next == nil || ov.Next.ArtID != 8 {
+		t.Fatalf("overview = %+v", ov)
 	}
 }

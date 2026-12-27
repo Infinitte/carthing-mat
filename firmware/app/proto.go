@@ -38,17 +38,20 @@ const (
 //
 //	4  framed messages, state, lists, art
 //	5  hello: the Car Thing reports its firmware, protocol and features
-const Protocol = 5
+//	6  art cache by id, KindPlayers (all players and the next track) for
+//	   instant feedback when switching player or track
+const Protocol = 6
 
 // Features lists what this firmware can show, so a newer integration can
 // leave out what an older firmware does not support.
-var Features = []string{"art", "list", "presets", "clock", "playlist", "shuffle", "players"}
+var Features = []string{"art", "list", "presets", "clock", "playlist", "shuffle", "players", "artcache", "prefetch"}
 
 // Kinds of messages from HA.
 const (
-	KindState = 0x01 // JSON PlayerState
-	KindList  = 0x02 // JSON MediaList
-	KindArt   = 0x03 // art_id(4 BE) || JPEG
+	KindState   = 0x01 // JSON PlayerState
+	KindList    = 0x02 // JSON MediaList
+	KindArt     = 0x03 // art_id(4 BE) || JPEG, kept in an ArtCache
+	KindPlayers = 0x04 // JSON Overview: every player and the next track
 )
 
 var sessionLabel = []byte("carthing-ma/v2/session")

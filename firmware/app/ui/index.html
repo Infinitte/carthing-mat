@@ -73,7 +73,11 @@
   /* Library and menus */
   #screen-library { justify-content: flex-start; }
   #library-title { font-size: 30px; font-weight: bold; margin: 22px 0 10px; }
-  #library { width: 100%; flex: 1; overflow: hidden; }
+  /* Scrolls with a finger; the knob moves the selection and keeps it in view. */
+  #library { width: 100%; flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  #library::-webkit-scrollbar { width: 4px; }
+  #library::-webkit-scrollbar-thumb { background: #444; border-radius: 2px; }
   .row { font-size: 30px; padding: 16px 40px; text-align: left; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #1f1f1f; }
   .row.sel { background: #18bcf2; color: #00131a; font-weight: bold; }
@@ -205,7 +209,25 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { $('toast').classList.remove('on'); }, 2200);
   }
-  function player() { return view.player || {}; }
+  // What the screen shows ahead of HA: after a swipe or a skip, the player or
+  // track we expect, taken from the overview HA sent beforehand. It gives way
+  // as soon as HA confirms, or after GUESS_MS if HA never does.
+  var GUESS_MS = 5000, guess = null, guessTimer = null;
+  function player() {
+    var p = view.player || {};
+    if (!guess) return p;
+    if (Date.now() > guess.until || guess.done(p)) { guess = null; return p; }
+    var q = {}, k;
+    for (k in p) q[k] = p[k];
+    for (k in guess.p) q[k] = guess.p[k];
+    return q;
+  }
+  function expect(fields, done) {
+    guess = { p: fields, done: done, until: Date.now() + GUESS_MS };
+    clearTimeout(guessTimer);
+    guessTimer = setTimeout(render, GUESS_MS + 50);
+    render();
+  }
 
   // --- Rendering ---------------------------------------------------------
 
@@ -269,23 +291,54 @@
     for (var j = 0; j < 4; j++) cells[j].textContent = (j + 1) + ' ' + (presets[j] || '');
   }
 
-  function renderLibrary() {
-    var box = $('library'), rows = 6;
+  // Every loaded playlist is a row, so the list scrolls under the finger.
+  // Rows are only added (a new page) or rebuilt (a new list), never redrawn
+  // on a knob step, which would reset the scroll position.
+  function renderLibrary(reveal) {
+    var box = $('library');
     if (!lib.items.length) {
       box.innerHTML = '<div class="row muted">' + (lib.loading ? 'Loading…' : 'No playlists') + '</div>';
+      box._items = null;
       return;
     }
-    var start = Math.max(0, Math.min(lib.sel - 2, lib.items.length - rows));
-    box.innerHTML = '';
-    lib.items.slice(start, start + rows).forEach(function (item, k) {
+    if (box._items !== lib.items[0] || box._n > lib.items.length) {
+      box.innerHTML = '';
+      box.scrollTop = 0;
+      box._items = lib.items[0];
+      box._n = 0;
+      box._sel = null;
+    }
+    for (; box._n < lib.items.length; box._n++) {
       var row = document.createElement('div');
-      var selected = start + k === lib.sel;
-      row.className = 'row' + (selected ? ' sel marquee' : '');
-      row.textContent = item.n;
-      row.addEventListener('click', function () { lib.sel = start + k; playSelected(); });
+      row.className = 'row';
+      row.textContent = lib.items[box._n].n;
+      row.addEventListener('click', (function (i) {
+        return function () { lib.sel = i; playSelected(); };
+      })(box._n));
       box.appendChild(row);
-      if (selected) marquee(row, item.n);
-    });
+    }
+    var sel = box.children[lib.sel];
+    if (box._sel !== sel) {
+      var old = box._sel;
+      if (old) {
+        if (old._anim) { old._anim.cancel(); old._anim = null; }
+        old.className = 'row';
+        old.textContent = old._text;
+        old._text = null;
+      }
+      sel.className = 'row sel marquee';
+      marquee(sel, lib.items[lib.sel].n);
+      box._sel = sel;
+    }
+    if (reveal) {
+      if (sel.scrollIntoViewIfNeeded) sel.scrollIntoViewIfNeeded(false);
+      else sel.scrollIntoView(false);
+    }
+  }
+  function loadMore() {
+    if (!lib.more || lib.loading) return;
+    lib.loading = true;
+    cmd({ op: 'list', offset: lib.items.length });
   }
 
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -418,11 +471,8 @@
   function moveLibrary(dir) {
     if (!lib.items.length) return;
     lib.sel = Math.max(0, Math.min(lib.items.length - 1, lib.sel + dir));
-    if (lib.more && !lib.loading && lib.sel >= lib.items.length - 3) {
-      lib.loading = true;
-      cmd({ op: 'list', offset: lib.items.length });
-    }
-    renderLibrary();
+    if (lib.sel >= lib.items.length - 3) loadMore();
+    renderLibrary(true);
   }
   function selectedItem() { return lib.items[lib.sel]; }
   function playSelected() {
@@ -436,8 +486,22 @@
   function switchPlayer(dir) {
     var p = player();
     if ((p.pc || 0) < 2) return;
+    var target = ((p.pi || 0) + dir + p.pc) % p.pc;
+    var ov = view.overview && view.overview.players && view.overview.players[target];
     cmd({ op: 'player', dir: dir });
-    toast('Switching player…');
+    if (!ov) { toast('Switching player…'); return; }
+    expect({ pi: target, pn: ov.n, s: ov.s, t: ov.t || '', a: ov.a || '', al: '', pl: '', art: ov.art || 0 },
+      function (real) { return real.pi === target; });
+  }
+  function nextTrack() {
+    var p = player(), ov = view.overview, next = ov && ov.next;
+    var mine = ov && ov.players && ov.players[p.pi || 0];
+    cmd({ op: 'next' });
+    // Only an overview about the track on screen tells what comes after it.
+    if (!next || !next.t || !mine || mine.t !== p.t) return;
+    var from = p.t;
+    expect({ t: next.t, a: next.a || '', al: '', art: next.art || 0 },
+      function (real) { return real.t !== from; });
   }
 
   function presetPlay(n) {
@@ -466,9 +530,18 @@
   // --- Touch ---------------------------------------------------------------
 
   document.querySelectorAll('#controls button').forEach(function (b) {
-    b.addEventListener('click', function () { cmd({ op: b.dataset.op }); });
+    b.addEventListener('click', function () {
+      if (b.dataset.op === 'next') nextTrack();
+      else cmd({ op: b.dataset.op });
+    });
   });
   $('btn-library').addEventListener('click', openLibrary);
+  // Near the end of what is loaded: ask HA for the next page.
+  $('library').addEventListener('scroll', function () {
+    var box = $('library');
+    lastInput = Date.now();
+    if (box.scrollTop + box.clientHeight > box.scrollHeight - 300) loadMore();
+  }, { passive: true });
   $('player-chip').addEventListener('click', function () { switchPlayer(1); });
 
   // Swipe sideways on the player to change player: left = next, right = previous.
