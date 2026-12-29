@@ -7,6 +7,7 @@ it: it tells the user an update exists and how to apply it.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 
 import aiohttp
@@ -46,6 +47,24 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     async_add_entities([FirmwareUpdate(hass, entry)])
+
+
+_FIRMWARE_ASSET = re.compile(r"carthing_ma_firmware_v?(.+)\.zip")
+
+
+def _firmware_version(release: dict) -> str | None:
+    """Version of the firmware in a release, from its zip's name.
+
+    A release that only changes the integration reuses the previous firmware
+    zip under its original name, so the tag alone would offer a firmware
+    update that changes nothing.
+    """
+    for asset in release.get("assets") or ():
+        match = _FIRMWARE_ASSET.fullmatch(str(asset.get("name") or ""))
+        if match:
+            return match.group(1)
+    tag = str(release.get("tag_name") or "")
+    return (tag[1:] if tag.startswith("v") else tag) or None
 
 
 class FirmwareUpdate(UpdateEntity):
@@ -105,8 +124,7 @@ class FirmwareUpdate(UpdateEntity):
         except (aiohttp.ClientError, TimeoutError) as err:
             _LOGGER.debug("Could not check for firmware updates: %s", err)
             return
-        tag = str(release.get("tag_name") or "")
-        self._latest = tag[1:] if tag.startswith("v") else tag or None
+        self._latest = _firmware_version(release)
         self._notes = release.get("body") or ""
         self._attr_release_url = release.get("html_url") or RELEASES_URL
         self.async_write_ha_state()
