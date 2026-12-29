@@ -19,9 +19,11 @@ Always use a firmware and an integration from the same release.
 
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Infinitte&repository=carthing-mat&category=integration)
 
-With [HACS](https://hacs.xyz): press the button above, or add
+With [HACS](https://hacs.xyz): open HACS, search for **Music Assistant Thing**,
+download it and restart Home Assistant. The button above opens it in HACS
+directly. If the search does not find it, add
 `https://github.com/Infinitte/carthing-mat` as a custom repository of type
-**Integration**. Download **Music Assistant Thing** and restart Home Assistant.
+**Integration** first.
 
 By hand: copy `custom_components/carthing_ma/` to `/config/custom_components/`
 and restart Home Assistant.
@@ -74,6 +76,15 @@ older firmware keeps working without it.
 After 15 minutes paused on the player with no input, the Car Thing switches to the
 clock, which moves a little every minute to avoid burning in the screen. Any
 input, or playback starting, brings the player back.
+
+### When the music source is busy
+
+Some sources play on one player at a time, such as a Spotify account. If you
+start a playlist from the Car Thing and Music Assistant refuses because another
+of its players is using that source, the Car Thing stops that player and starts
+the playlist again on yours. The stopped player can be one you did not choose
+for the Car Thing, so the music may stop in another room. Nothing is stopped
+when the source is free.
 
 ## Updates
 

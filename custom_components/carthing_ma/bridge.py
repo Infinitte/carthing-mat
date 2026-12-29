@@ -42,6 +42,7 @@ from bleak_retry_connector import BleakClientWithServiceCache, establish_connect
 from homeassistant.components import bluetooth
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -108,6 +109,23 @@ SIMPLE_COMMANDS = {
 
 def _mac(key: bytes, *parts: bytes) -> bytes:
     return hmac.new(key, b"".join(parts), hashlib.sha256).digest()
+
+
+def _ma_client_helper():
+    """Music Assistant's public get_music_assistant_client, or None.
+
+    It moved from actions.py to helpers.py in Home Assistant 2025.12. Without
+    it the Car Thing still works through Home Assistant's services, minus
+    queue shuffle, the next track's cover and taking over a busy source.
+    """
+    try:
+        from homeassistant.components.music_assistant.helpers import get_music_assistant_client
+    except ImportError:
+        try:
+            from homeassistant.components.music_assistant.actions import get_music_assistant_client
+        except ImportError:
+            return None
+    return get_music_assistant_client
 
 
 def _small_jpeg(data: bytes) -> bytes:
@@ -576,14 +594,25 @@ class CarThingBridge:
         return None
 
     def _ma_client(self) -> Any:
-        """The Music Assistant client behind our player, if it is one."""
-        if self._ma_entry_id() is None:
-            return None
-        from homeassistant.components.media_player.const import DATA_COMPONENT
+        """The Music Assistant client behind our player, if it is one.
 
-        component = self.hass.data.get(DATA_COMPONENT)
-        entity = component.get_entity(self.entity_id) if component else None
-        return getattr(entity, "mass", None)
+        Through Music Assistant's public helper, never its entity objects.
+        """
+        entry_id = self._ma_entry_id()
+        if entry_id is None:
+            return None
+        get_client = _ma_client_helper()
+        if get_client is None:
+            return None
+        try:
+            return get_client(self.hass, entry_id)
+        except HomeAssistantError:
+            return None  # Music Assistant is not loaded (yet)
+
+    def _ma_player_id(self) -> str | None:
+        """Music Assistant player id of our player: its entity's unique id."""
+        entity = er.async_get(self.hass).async_get(self.entity_id)
+        return entity.unique_id if entity is not None else None
 
     async def _stop_holder(self, queue_id: str | None, name: str | None) -> bool:
         """Stop the Music Assistant player that holds the source. True if stopped."""
@@ -764,17 +793,15 @@ class CarThingBridge:
         when the player has no active queue, while Music Assistant's own UI
         shuffles the player's queue. Going to the queue directly does the same.
         """
-        if self._ma_entry_id() is None:
+        mass = self._ma_client()
+        player_id = self._ma_player_id() if mass is not None else None
+        if player_id is None:
             return None
-        from homeassistant.components.media_player.const import DATA_COMPONENT
-
-        component = self.hass.data.get(DATA_COMPONENT)
-        entity = component.get_entity(self.entity_id) if component else None
-        mass = getattr(entity, "mass", None)
-        player_id = getattr(entity, "player_id", None)
-        if mass is None or player_id is None:
-            return None
-        queue = getattr(entity, "active_queue", None) or mass.player_queues.get(player_id)
+        # The queue the player is playing from (it may be another player's),
+        # else its own: what Music Assistant's media player calls active_queue.
+        player = mass.players.get(player_id)
+        source = getattr(player, "active_source", None)
+        queue = (mass.player_queues.get(source) if source else None) or mass.player_queues.get(player_id)
         return (mass, queue) if queue is not None else None
 
     async def _toggle_shuffle(self) -> None:
