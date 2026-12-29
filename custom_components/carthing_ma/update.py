@@ -67,6 +67,13 @@ def _firmware_version(release: dict) -> str | None:
     return (tag[1:] if tag.startswith("v") else tag) or None
 
 
+def _sw_version(version: str | None, protocol: int | None) -> str | None:
+    """Device page version: the firmware and the protocol it speaks."""
+    if not version:
+        return None
+    return f"{version} (protocol {protocol})" if protocol else version
+
+
 class FirmwareUpdate(UpdateEntity):
     """The Car Thing's firmware against the latest GitHub release."""
 
@@ -107,7 +114,7 @@ class FirmwareUpdate(UpdateEntity):
         device = dr.async_get(self.hass).async_get_device(identifiers={(DOMAIN, self._bridge.address)})
         if device is not None:
             dr.async_get(self.hass).async_update_device(
-                device.id, sw_version=self._bridge.firmware_version
+                device.id, sw_version=_sw_version(self._bridge.firmware_version, self._bridge.firmware_protocol)
             )
         self.async_write_ha_state()
 

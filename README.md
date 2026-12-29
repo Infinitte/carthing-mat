@@ -11,7 +11,9 @@ This repo has both halves, released together:
 - `firmware/`: the Car Thing firmware, flashed with Terbium.
 - `custom_components/carthing_ma/`: the Home Assistant integration.
 
-Always use a firmware and an integration from the same release.
+The firmware and the integration do not need to come from the same release:
+they work together while they share a protocol, and Home Assistant tells you
+when the firmware is too old. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ![Playlists, clock and pairing screens](docs/screens.png)
 

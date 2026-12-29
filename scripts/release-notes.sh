@@ -35,6 +35,7 @@ section "Home Assistant integration" ${integration[@]+"${integration[@]}"}
 section "Other" ${other[@]+"${other[@]}"}
 
 fw_zip=$(cd dist 2>/dev/null && ls carthing_ma_firmware_*.zip 2>/dev/null || echo "carthing_ma_firmware_$tag.zip")
+python3 "$(dirname "$0")/protocol.py" notes
 echo "## Downloads"
 echo
 if [ "$built" = "true" ]; then

@@ -1,0 +1,22 @@
+name: Protocol
+# Fails when the firmware's or the integration's protocol changes without
+# docs/PROTOCOL.md (the compatibility table users read) changing with it.
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/app/proto.go", "custom_components/carthing_ma/const.py", "docs/PROTOCOL.md",
+            "scripts/protocol.py", ".github/workflows/protocol.yml"]
+  pull_request:
+    paths: ["firmware/app/proto.go", "custom_components/carthing_ma/const.py", "docs/PROTOCOL.md",
+            "scripts/protocol.py", ".github/workflows/protocol.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/protocol.py check
