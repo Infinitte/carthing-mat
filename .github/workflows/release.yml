@@ -81,7 +81,7 @@ jobs:
 
       - name: Firmware (new build)
         if: needs.plan.outputs.firmware == 'true'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: firmware
           path: dist
