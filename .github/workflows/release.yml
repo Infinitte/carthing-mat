@@ -114,7 +114,7 @@ jobs:
           FIRMWARE_BUILT: ${{ needs.plan.outputs.firmware }}
         run: scripts/release-notes.sh "$PREVIOUS" "$GITHUB_REF_NAME" "$FIRMWARE_BUILT" > notes.md && cat notes.md
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           body_path: notes.md
